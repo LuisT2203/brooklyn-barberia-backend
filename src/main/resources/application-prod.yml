@@ -1,0 +1,18 @@
+# Perfil de producción. Las tres variables de base de datos son obligatorias:
+#   BARBERIA_DB_URL, BARBERIA_DB_USER, BARBERIA_DB_PASSWORD
+# No hay valores por defecto para evitar arrancar con credenciales de desarrollo.
+spring:
+  datasource:
+    url: ${BARBERIA_DB_URL}
+    username: ${BARBERIA_DB_USER}
+    password: ${BARBERIA_DB_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true
+
+app:
+  seed-demo: false

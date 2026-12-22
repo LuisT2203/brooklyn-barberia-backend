@@ -1,0 +1,15 @@
+spring:
+  datasource:
+    url: "jdbc:mysql://127.0.0.1:3306/barberia?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=America/Lima&characterEncoding=UTF-8"
+    username: ${BARBERIA_DB_USER:barberia}
+    password: ${BARBERIA_DB_PASSWORD:barberia_dev}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+server:
+  servlet:
+    session:
+      cookie:
+        secure: false
+
+app:
+  seed-demo: true
