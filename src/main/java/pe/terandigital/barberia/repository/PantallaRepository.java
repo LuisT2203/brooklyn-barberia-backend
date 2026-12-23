@@ -17,4 +17,8 @@ public interface PantallaRepository extends JpaRepository<Pantalla, Long> {
             where p.tokenHash = :tokenHash
             """)
     Optional<Pantalla> findByTokenHashConNegocio(@Param("tokenHash") String tokenHash);
+
+    Optional<Pantalla> findByVinculacionSolicitudHash(String vinculacionSolicitudHash);
+
+    boolean existsByVinculacionCodigoHash(String vinculacionCodigoHash);
 }

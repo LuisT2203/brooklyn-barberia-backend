@@ -14,6 +14,7 @@ import pe.terandigital.barberia.config.SecurityConfig;
 import pe.terandigital.barberia.dto.PantallaConfigRequest;
 import pe.terandigital.barberia.dto.PantallaConfigResponse;
 import pe.terandigital.barberia.dto.PantallaEnlaceResponse;
+import pe.terandigital.barberia.dto.PantallaVincularRequest;
 import pe.terandigital.barberia.service.PantallaService;
 /**
  * Configuración de la pantalla TV del dueño (solo rol DUENO por SecurityConfig, con CSRF).
@@ -45,5 +46,12 @@ public class PantallaAdminController {
     @PostMapping("/enlace")
     public PantallaEnlaceResponse rotarEnlace(@AuthenticationPrincipal UsuarioPrincipal principal) {
         return pantallaService.rotarEnlace(principal);
+    }
+
+    @PostMapping("/vincular")
+    public PantallaConfigResponse vincular(
+            @AuthenticationPrincipal UsuarioPrincipal principal,
+            @RequestBody(required = false) PantallaVincularRequest solicitud) {
+        return pantallaService.vincularTv(principal, solicitud);
     }
 }

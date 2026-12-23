@@ -46,6 +46,22 @@ public class Pantalla {
     @Column(name = "token_hash", length = 64, unique = true, columnDefinition = "CHAR(64)")
     private String tokenHash;
 
+    /** SHA-256 del token de una solicitud de vinculacion pendiente (lo guarda la TV). */
+    @Column(name = "vinculacion_solicitud_hash", length = 64, unique = true, columnDefinition = "CHAR(64)")
+    private String vinculacionSolicitudHash;
+
+    /** SHA-256 del codigo de 6 digitos que muestra la TV; se limpia al aprobar. */
+    @Column(name = "vinculacion_codigo_hash", length = 64, unique = true, columnDefinition = "CHAR(64)")
+    private String vinculacionCodigoHash;
+
+    /** Vencimiento de la solicitud de vinculacion (UTC); 10 minutos desde que la TV la pide. */
+    @Column(name = "vinculacion_expira_en")
+    private Instant vinculacionExpiraEn;
+
+    /** Momento en que el dueno aprobo la vinculacion; queda para que la TV recoja el estado. */
+    @Column(name = "vinculacion_aprobada_en")
+    private Instant vinculacionAprobadaEn;
+
     /** URL canónica de YouTube (video o playlist) o null si no hay contenido. */
     @Column(name = "youtube_url", length = 500)
     private String youtubeUrl;
@@ -107,6 +123,38 @@ public class Pantalla {
 
     public void setTokenHash(String tokenHash) {
         this.tokenHash = tokenHash;
+    }
+
+    public String getVinculacionSolicitudHash() {
+        return vinculacionSolicitudHash;
+    }
+
+    public void setVinculacionSolicitudHash(String vinculacionSolicitudHash) {
+        this.vinculacionSolicitudHash = vinculacionSolicitudHash;
+    }
+
+    public String getVinculacionCodigoHash() {
+        return vinculacionCodigoHash;
+    }
+
+    public void setVinculacionCodigoHash(String vinculacionCodigoHash) {
+        this.vinculacionCodigoHash = vinculacionCodigoHash;
+    }
+
+    public Instant getVinculacionExpiraEn() {
+        return vinculacionExpiraEn;
+    }
+
+    public void setVinculacionExpiraEn(Instant vinculacionExpiraEn) {
+        this.vinculacionExpiraEn = vinculacionExpiraEn;
+    }
+
+    public Instant getVinculacionAprobadaEn() {
+        return vinculacionAprobadaEn;
+    }
+
+    public void setVinculacionAprobadaEn(Instant vinculacionAprobadaEn) {
+        this.vinculacionAprobadaEn = vinculacionAprobadaEn;
     }
 
     public String getYoutubeUrl() {

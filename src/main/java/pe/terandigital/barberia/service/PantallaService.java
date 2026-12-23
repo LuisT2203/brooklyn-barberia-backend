@@ -1,6 +1,10 @@
 package pe.terandigital.barberia.service;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -11,6 +15,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -38,6 +43,9 @@ import pe.terandigital.barberia.dto.PantallaConfigRequest;
 import pe.terandigital.barberia.dto.PantallaConfigResponse;
 import pe.terandigital.barberia.dto.PantallaEnlaceResponse;
 import pe.terandigital.barberia.dto.PantallaPublicaResponse;
+import pe.terandigital.barberia.dto.PantallaVinculacionEstadoResponse;
+import pe.terandigital.barberia.dto.PantallaVinculacionResponse;
+import pe.terandigital.barberia.dto.PantallaVincularRequest;
 import pe.terandigital.barberia.model.Pantalla;
 import pe.terandigital.barberia.repository.PantallaRepository;
 import pe.terandigital.barberia.util.TokenPantalla;
@@ -58,8 +66,12 @@ import pe.terandigital.barberia.util.YouTubeUrl;
 public class PantallaService {
 
     public static final String MENSAJE_ENLACE_INVALIDO = "Enlace de pantalla no válido";
+    public static final String MENSAJE_VINCULACION_NO_ENCONTRADA = "Vinculación no encontrada";
     public static final int MAX_NOMBRE = 80;
     private static final int MAX_INTENTOS_TOKEN = 5;
+    private static final int MAX_INTENTOS_CODIGO = 25;
+    private static final Duration DURACION_VINCULACION = Duration.ofMinutes(10);
+    private static final SecureRandom CODIGO_RANDOM = new SecureRandom();
 
     private static final DateTimeFormatter FORMATO_HORA = DateTimeFormatter.ofPattern("HH:mm");
     private static final Set<EstadoCita> ESTADOS_TV =
@@ -182,6 +194,7 @@ public class PantallaService {
         }
 
         pantalla.setTokenHash(hash);
+        limpiarVinculacion(pantalla);
         pantalla.setActualizadoEn(ahora());
         Pantalla guardada = pantallaRepository.saveAndFlush(pantalla);
 
@@ -192,6 +205,124 @@ public class PantallaService {
                 negocioId, usuario.getId(), "pantalla.rotar_enlace", "pantalla", guardada.getId(), datos);
 
         return new PantallaEnlaceResponse("/tv/" + token);
+    }
+
+    // ------------------------------------------------------------------ Vinculacion por codigo
+
+    /**
+     * Aprueba con el codigo de 6 digitos mostrado por la TV. El token de la solicitud pasa a ser
+     * el token del enlace (reemplaza al anterior); la TV lo recoge por su polling de estado y lo
+     * empieza a usar. Codigo vencido, inexistente o ya usado: 400.
+     */
+    @Transactional
+    public PantallaConfigResponse vincularTv(UsuarioPrincipal principal, PantallaVincularRequest solicitud) {
+        Usuario usuario = usuarioActual.cargarActivo(principal);
+        if (solicitud == null || solicitud.codigo() == null || solicitud.codigo().isBlank()) {
+            throw new SolicitudInvalidaException("El código de vinculación es obligatorio");
+        }
+        String codigo = solicitud.codigo().trim().replaceAll("[\\s-]+", "");
+        if (!codigo.matches("\\d{6}")) {
+            throw new SolicitudInvalidaException("El código de vinculación debe tener 6 dígitos");
+        }
+        Long negocioId = usuario.getNegocio().getId();
+        Pantalla pantalla = obtenerOCrear(negocioId);
+        Instant ahora = ahora();
+        if (pantalla.getVinculacionSolicitudHash() == null || pantalla.getVinculacionCodigoHash() == null) {
+            throw new SolicitudInvalidaException(
+                    "No hay una TV esperando vinculación. Pedile que genere un código nuevo.");
+        }
+        if (pantalla.getVinculacionAprobadaEn() != null) {
+            throw new SolicitudInvalidaException(
+                    "La vinculación ya fue aprobada. Si querés vincular otra TV, pedile un código nuevo.");
+        }
+        if (pantalla.getVinculacionExpiraEn() == null || !pantalla.getVinculacionExpiraEn().isAfter(ahora)) {
+            throw new SolicitudInvalidaException(
+                    "El código de vinculación venció. Pedile a la TV que genere uno nuevo.");
+        }
+        String ingresadoHash = TokenPantalla.hash(codigo);
+        if (!MessageDigest.isEqual(
+                ingresadoHash.getBytes(StandardCharsets.US_ASCII),
+                pantalla.getVinculacionCodigoHash().getBytes(StandardCharsets.US_ASCII))) {
+            throw new SolicitudInvalidaException("El código de vinculación es incorrecto");
+        }
+
+        String nuevoTokenHash = pantalla.getVinculacionSolicitudHash();
+        pantalla.setTokenHash(nuevoTokenHash);
+        pantalla.setVinculacionCodigoHash(null);
+        pantalla.setVinculacionExpiraEn(null);
+        pantalla.setVinculacionAprobadaEn(ahora);
+        pantalla.setActualizadoEn(ahora);
+        Pantalla guardada = pantallaRepository.saveAndFlush(pantalla);
+
+        Map<String, Object> datos = new LinkedHashMap<>();
+        datos.put("pantallaId", guardada.getId());
+        datos.put("vinculada", true);
+        auditoriaService.registrar(
+                negocioId, usuario.getId(), "pantalla.vincular", "pantalla", guardada.getId(), datos);
+
+        return PantallaConfigResponse.desde(guardada);
+    }
+
+    /**
+     * La TV sin enlace pide un codigo de vinculacion. En la instalacion hay un solo negocio
+     * (igual que el resto de la app): se asocia a su pantalla (se crea por defecto si falta).
+     * Devuelve el codigo de 6 digitos, el token de la solicitud y su vencimiento.
+     */
+    @Transactional
+    public PantallaVinculacionResponse crearVinculacionTv(String ip) {
+        limites.exigirEscritura(ip);
+        Negocio negocio = negocioRepository.findFirstByOrderByIdAsc()
+                .orElseThrow(() -> new RecursoNoEncontradoException("Negocio no encontrado"));
+        Pantalla pantalla = obtenerOCrear(negocio.getId());
+        Instant ahora = ahora();
+        String solicitudToken = TokenPantalla.generar();
+        String codigo = generarCodigoUnico();
+
+        pantalla.setVinculacionSolicitudHash(TokenPantalla.hash(solicitudToken));
+        pantalla.setVinculacionCodigoHash(TokenPantalla.hash(codigo));
+        pantalla.setVinculacionExpiraEn(ahora.plus(DURACION_VINCULACION));
+        pantalla.setVinculacionAprobadaEn(null);
+        pantalla.setActualizadoEn(ahora);
+        pantallaRepository.saveAndFlush(pantalla);
+
+        return new PantallaVinculacionResponse(codigo, solicitudToken, pantalla.getVinculacionExpiraEn());
+    }
+
+    /** La TV consulta el estado de su solicitud: PENDIENTE, APROBADA o EXPIRADA. */
+    @Transactional(readOnly = true)
+    public PantallaVinculacionEstadoResponse consultarVinculacionTv(String solicitudToken, String ip) {
+        limites.exigirConsulta(ip);
+        if (solicitudToken == null || solicitudToken.isBlank()) {
+            throw new RecursoNoEncontradoException(MENSAJE_VINCULACION_NO_ENCONTRADA);
+        }
+        Pantalla pantalla = pantallaRepository
+                .findByVinculacionSolicitudHash(TokenPantalla.hash(solicitudToken))
+                .orElseThrow(() -> new RecursoNoEncontradoException(MENSAJE_VINCULACION_NO_ENCONTRADA));
+        if (pantalla.getVinculacionAprobadaEn() != null) {
+            return new PantallaVinculacionEstadoResponse(PantallaVinculacionEstadoResponse.APROBADA);
+        }
+        if (pantalla.getVinculacionExpiraEn() == null
+                || !pantalla.getVinculacionExpiraEn().isAfter(ahora())) {
+            return new PantallaVinculacionEstadoResponse(PantallaVinculacionEstadoResponse.EXPIRADA);
+        }
+        return new PantallaVinculacionEstadoResponse(PantallaVinculacionEstadoResponse.PENDIENTE);
+    }
+
+    private String generarCodigoUnico() {
+        for (int intento = 0; intento < MAX_INTENTOS_CODIGO; intento++) {
+            String codigo = String.format(Locale.ROOT, "%06d", CODIGO_RANDOM.nextInt(1_000_000));
+            if (!pantallaRepository.existsByVinculacionCodigoHash(TokenPantalla.hash(codigo))) {
+                return codigo;
+            }
+        }
+        throw new IllegalStateException("No se pudo generar un código de vinculación único");
+    }
+
+    private static void limpiarVinculacion(Pantalla pantalla) {
+        pantalla.setVinculacionSolicitudHash(null);
+        pantalla.setVinculacionCodigoHash(null);
+        pantalla.setVinculacionExpiraEn(null);
+        pantalla.setVinculacionAprobadaEn(null);
     }
 
     // ------------------------------------------------------------------ Público

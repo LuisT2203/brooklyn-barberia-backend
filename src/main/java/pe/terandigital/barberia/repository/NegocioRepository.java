@@ -8,4 +8,6 @@ import pe.terandigital.barberia.model.Negocio;
 public interface NegocioRepository extends JpaRepository<Negocio, Long> {
 
     Optional<Negocio> findBySlug(String slug);
+
+    Optional<Negocio> findFirstByOrderByIdAsc();
 }
