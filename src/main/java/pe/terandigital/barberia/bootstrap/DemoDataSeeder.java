@@ -16,7 +16,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -47,14 +46,14 @@ import pe.terandigital.barberia.repository.UsuarioRepository;
 
 import pe.terandigital.barberia.config.AppProperties;
 /**
- * Seed de demostración (solo perfil dev con app.seed-demo=true). Nunca corre en prod ni en test.
+ * Seed de demostración (se ejecuta solo con app.seed-demo=true). En dev y test queda
+ * desactivado por defecto; en producción se activa de forma puntual con APP_SEED_DEMO=true.
  * Es idempotente: crea solo lo que falta (negocio, admin, servicios, barberos, asignaciones,
  * accesos demo de barberos, horario del negocio, horario de cada barbero, clientes demo y citas
  * demo de hoy) sin duplicar ni pisar contraseñas existentes. No crea bloqueos demo ni escribe
  * credenciales en los logs.
  */
 @Component
-@Profile("!prod")
 @Order(10)
 public class DemoDataSeeder implements ApplicationRunner {
 

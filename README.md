@@ -15,14 +15,14 @@ API REST de **Brooklyn Barbería 2.0** construida con **Spring Boot 4.2.1**, Jav
 ## Requisitos
 
 - **Java 21** (`JAVA_HOME` configurado).
-- **MySQL 8** en `127.0.0.1:3306` con las bases `barberia` (desarrollo) y `barberia_test` (pruebas) y el usuario `barberia` / `barberia_dev` con permisos sobre ambas.
+- **MySQL 8** en `127.0.0.1:3306` con las bases `barberia` (desarrollo) y `barberia_test` (pruebas) y el usuario `barberia` con permisos sobre ambas (credenciales locales por variables de entorno o valores de desarrollo en `application-dev.properties`).
 - No hace falta Maven instalado: el proyecto trae **Maven Wrapper** (`mvnw.cmd` en Windows, `./mvnw` en Linux/macOS).
 
 ## Configuración
 
 | Perfil | Base de datos | Cookie de sesión | Seed demo | Uso |
 |---|---|---|---|---|
-| `dev` | `barberia` (`BARBERIA_DB_USER` / `BARBERIA_DB_PASSWORD`, por defecto `barberia` / `barberia_dev`) | `JSESSIONID` HttpOnly, SameSite=Lax, `Secure=false` | **Activo** | Desarrollo local |
+| `dev` | `barberia` (`BARBERIA_DB_USER` / `BARBERIA_DB_PASSWORD`, con valores de desarrollo locales en `application-dev.properties`) | `JSESSIONID` HttpOnly, SameSite=Lax, `Secure=false` | **Activo** | Desarrollo local |
 | `test` | `barberia_test` (mismas credenciales por defecto) | `Secure=false` | Desactivado | `mvnw test` |
 | `prod` | Obligatorias: `BARBERIA_DB_URL`, `BARBERIA_DB_USER`, `BARBERIA_DB_PASSWORD` | `Secure=true` | Desactivado | Producción |
 
@@ -32,7 +32,7 @@ API REST de **Brooklyn Barbería 2.0** construida con **Spring Boot 4.2.1**, Jav
 - La sesión dura **8 horas** (`server.servlet.session.timeout=8h`).
 - `spring.jpa.hibernate.ddl-auto=validate`, `open-in-view=false`, timestamps en UTC (`Instant` + `hibernate.jdbc.time_zone=UTC`), Flyway activo.
 - `server.error.include-message=never`, sin stacktraces hacia el cliente. Los errores de la API usan siempre `{ "mensaje": "..." }` (y `errores` con detalle por campo en validaciones 400; `codigo` opcional en conflictos de negocio y 429; el 409 de cruce agrega `codigo` y `cruces`).
-- **Configuración pública (`app.publico.*` en `application.yml`):** `expiracion-intervalo-ms=60000`, `expiracion-inicial-ms=60000`, `limite-consulta-ip=120`, `limite-escritura-ip=20`, `limite-telefono=8`.
+- **Configuración pública (`app.publico.*` en `application.properties`):** `expiracion-intervalo-ms=60000`, `expiracion-inicial-ms=60000`, `limite-consulta-ip=120`, `limite-escritura-ip=20`, `limite-telefono=8`.
 - Al arrancar con perfil `dev`, Flyway aplica `V5` sobre la base existente (`V1`–`V4` + seed) sin perder datos: agrega `cita.gestion_token` (CHAR(43) `ascii_bin` NULL + UNIQUE), `cita.retencion_hasta` e índice (`estado`, `retencion_hasta`), y `cliente.acepta_datos_en`; las citas y clientes existentes quedan con esos campos en `NULL`. El seed demo no cambia (7 clientes, 8 citas de hoy, sin tokens).
 
 ## Cómo correrlo
@@ -67,12 +67,7 @@ Detrás de un proxy HTTPS, configura `server.forward-headers-strategy=framework`
 
 ## Credenciales demo (solo perfil `dev`)
 
-| Rol | Nombre | Correo | Contraseña |
-|---|---|---|---|
-| `DUENO` | Administrador Brooklyn | `admin@brooklyn.pe` | `Brooklyn2026!` |
-| `BARBERO` | Leo | `leo@brooklyn.pe` | `Barbero2026!` |
-| `BARBERO` | Dani | `dani@brooklyn.pe` | `Barbero2026!` |
-| `BARBERO` | Santi | `santi@brooklyn.pe` | `Barbero2026!` |
+Las credenciales demo **no se publican en este README**. Las crea el seed local (`app.seed-demo=true`) y se comparten por el canal interno del equipo. Roles: `DUENO` (Administrador Brooklyn) y `BARBERO` (Leo, Dani, Santi).
 
 - Negocio: `brooklyn` — Brooklyn Barbería 2.0 (Jr. Castilla 893, Magdalena del Mar, Lima). Zona horaria `America/Lima`.
 - El seed es **idempotente**: crea solo lo que falta (negocio, admin, 6 servicios, 3 barberos, asignaciones, accesos de barberos, horario del negocio y horario de cada barbero, y clientes/citas demo) sin duplicar ni reescribir contraseñas existentes. No escribe credenciales en logs.
@@ -88,7 +83,7 @@ Detrás de un proxy HTTPS, configura `server.forward-headers-strategy=framework`
     - Santi: 11:00 Corte + barba (Sofía L.) `CONFIRMADA`; 12:30 Barba (Juan P.) `CONFIRMADA`.
   - Las citas caben entre 10:00 y 13:30, por lo que funcionan incluso en domingo (cierre 15:00).
   - Para volver al seed demo limpio: detener el backend, borrar `auditoria`, `cita` y `cliente` de `barberia`, y arrancar de nuevo (el seed las vuelve a crear si ambas tablas están vacías).
-- Todas las contraseñas se guardan con **BCrypt (fuerza 12)**. En `test` y `prod` el seed no se ejecuta (`app.seed-demo=false`, y en `prod` además el bean no se registra).
+- Todas las contraseñas se guardan con **BCrypt (fuerza 12)**. El seed está controlado por `app.seed-demo` (desactivado en `prod` y `test` por defecto). En producción solo debe ejecutarse de forma puntual con `APP_SEED_DEMO=true` y volver a `false` después.
 
 ## Esquema (Flyway V1 + V2 + V3 + V4 + V5 + V6 + V7)
 
@@ -135,7 +130,7 @@ Regla de datos de usuarios: `rol = BARBERO` exige `barbero_id` del mismo negocio
 ```json
 {
   "id": 2,
-  "correo": "leo@brooklyn.pe",
+  "correo": "usuario@ejemplo.com",
   "nombre": "Leo",
   "rol": "BARBERO",
   "barberoId": 1,
@@ -203,12 +198,12 @@ Respuesta:
   "activo": true,
   "orden": 1,
   "serviciosIds": [1, 2, 3, 4, 6],
-  "acceso": { "correo": "leo@brooklyn.pe" }
+  "acceso": { "correo": "barbero@ejemplo.com" }
 }
 ```
 
 - `acceso` es `null` si el barbero todavía no tiene usuario; nunca incluye hash ni contraseña. `serviciosIds` en `PUT`: `null`/ausente conserva, lista reemplaza. El nombre de barbero es obligatorio (≤120) y único por negocio (validado en el servicio → **409**). Al renombrar un barbero con acceso, el `nombre` de su usuario se sincroniza.
-- `PUT /api/admin/barberos/{id}/acceso`: body `{ "correo": "leo@brooklyn.pe", "contrasena": "Barbero2026!" }`. Crea o actualiza el usuario `BARBERO` (correo normalizado, contraseña mínimo 10 → BCrypt 12), lo deja activo. Respuesta 200 `{ "correo": "..." }`. Correo repetido en el negocio → **409**. Barbero inexistente o de otro negocio → **404**.
+- `PUT /api/admin/barberos/{id}/acceso`: body `{ "correo": "barbero@ejemplo.com", "contrasena": "<clave>" }`. Crea o actualiza el usuario `BARBERO` (correo normalizado, contraseña mínimo 10 → BCrypt 12), lo deja activo. Respuesta 200 `{ "correo": "..." }`. Correo repetido en el negocio → **409**. Barbero inexistente o de otro negocio → **404**.
 - **Borrado protegido:** si el barbero tiene citas asociadas → **409**; si tiene acceso → **409** (con correo). Sin acceso ni citas, borra y en cascada su `horario_barbero`, `bloqueo` propios y vínculos `servicio_barbero`.
 
 ### Configuración de agenda (solo `DUENO`)
@@ -691,7 +686,7 @@ En Tajada 4 se usa desde `GET /api/admin/disponibilidad` con `antelacionMinimaMi
 
 ```powershell
 $tmp = "$env:TEMP\barberia-cookies.txt"
-[IO.File]::WriteAllText("$env:TEMP\barberia-login.json", '{"correo":"admin@brooklyn.pe","contrasena":"Brooklyn2026!"}')
+[IO.File]::WriteAllText("$env:TEMP\barberia-login.json", '{"correo":"usuario@ejemplo.com","contrasena":"<clave>"}')
 
 # 1) Bootstrap CSRF y login del dueño
 curl.exe -s -c $tmp http://127.0.0.1:8080/api/admin/auth/csrf
@@ -994,8 +989,8 @@ backend/
    ?  ?? util/            CalculadoraDisponibilidad, CalendarioIcs, NombreCorto, TiempoNegocio,
    ?  ?                   TokenPantalla, YouTubeUrl
    ?  ?? validation/      @GranularidadValida + validator, TelefonoPeru
-   ?? main/resources/ application.yml (app.publico: expiraci?n y l?mites), application-dev.yml,
-   ?                  application-prod.yml,
+   ?? main/resources/ application.properties (app.publico: expiraci?n y l?mites), application-dev.properties,
+   ?                  application-prod.properties,
    ?                  db/migration/V1__crear_negocio_y_usuario_admin.sql,
    ?                  db/migration/V2__crear_servicios_barberos_y_usuario.sql,
    ?                  db/migration/V3__horarios_bloqueos_y_configuracion_agenda.sql,
@@ -1003,7 +998,7 @@ backend/
    ?                  db/migration/V5__reserva_publica_gestion_y_retencion.sql,
    ?                  db/migration/V6__fidelidad_tarjeta_web.sql,
    ?                  db/migration/V7__demo_tv_y_resena.sql
-   ?? test/           application-test.yml + soporte (ApiPruebaSoporte, BaseIntegracionTest, MutableClock,
+   ?? test/           application-test.properties + soporte (ApiPruebaSoporte, BaseIntegracionTest, MutableClock,
                       RelojMutableConfig, PublicoBaseIntegracionTest, FidelidadBaseIntegracionTest) y pruebas
                       agrupadas por dominio funcional (agenda/, auth/, barbero/, cita/, cliente/, datos/,
                       disponibilidad/, fidelidad/, negocio/, pantalla/, publico/, roles/, servicio/)
