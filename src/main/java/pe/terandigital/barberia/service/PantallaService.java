@@ -233,15 +233,15 @@ public class PantallaService {
         Instant ahora = ahora();
         if (pantalla.getVinculacionSolicitudHash() == null || pantalla.getVinculacionCodigoHash() == null) {
             throw new SolicitudInvalidaException(
-                    "No hay una TV esperando vinculación. Pedile que genere un código nuevo.");
+                    "No hay una TV esperando vinculación. Pídele que genere un código nuevo.");
         }
         if (pantalla.getVinculacionAprobadaEn() != null) {
             throw new SolicitudInvalidaException(
-                    "La vinculación ya fue aprobada. Si querés vincular otra TV, pedile un código nuevo.");
+                    "La vinculación ya fue aprobada. Si quieres vincular otra TV, pídele un código nuevo.");
         }
         if (pantalla.getVinculacionExpiraEn() == null || !pantalla.getVinculacionExpiraEn().isAfter(ahora)) {
             throw new SolicitudInvalidaException(
-                    "El código de vinculación venció. Pedile a la TV que genere uno nuevo.");
+                    "El código de vinculación venció. Pídele a la TV que genere uno nuevo.");
         }
         String ingresadoHash = TokenPantalla.hash(codigo);
         if (!MessageDigest.isEqual(
