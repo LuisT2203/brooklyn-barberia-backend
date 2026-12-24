@@ -87,6 +87,7 @@ Las credenciales demo **no se publican en este README**. Las crea el seed local 
     - Santi: 11:00 Corte + barba (Sofía L.) `CONFIRMADA`; 12:30 Barba (Juan P.) `CONFIRMADA`.
   - Las citas caben entre 10:00 y 13:30, por lo que funcionan incluso en domingo (cierre 15:00).
   - Para volver al seed demo limpio: detener el backend, borrar `auditoria`, `cita` y `cliente` de `barberia`, y arrancar de nuevo (el seed las vuelve a crear si ambas tablas están vacías).
+- **Datos demo históricos para estadísticas (opcional, fuera de Flyway):** `backend/scripts/estadisticas-demo-2026-12.sql` agrega 8 clientes demo (`+51900000008`…`+51900000015`), 101 citas históricas entre el 03/11/2026 y el 22/12/2026 (completadas, canceladas, no-shows y expiradas, con precios snapshot reales), `SELLO_CITA` coherentes, 9 visitas sin cita y 2 canjes. Es idempotente (`INSERT IGNORE` con ids seguros: clientes 31–38, citas 101+), no toca las 8 citas del seed diario ni la pantalla/fidelidad y se aplica manualmente (no lo ejecuta Flyway). Se usó para mostrar `/admin/estadisticas` con datos ricos en la demo; para volver al seed limpio hay que borrar también `evento_sello` y `cliente` y rearrancar con el seed.
 - Todas las contraseñas se guardan con **BCrypt (fuerza 12)**. El seed está controlado por `app.seed-demo` (desactivado en `prod` y `test` por defecto). En producción solo debe ejecutarse de forma puntual con `APP_SEED_DEMO=true` y volver a `false` después.
 
 ## Esquema (Flyway V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9)
