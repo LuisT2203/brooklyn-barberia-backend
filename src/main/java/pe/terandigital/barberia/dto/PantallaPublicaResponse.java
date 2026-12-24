@@ -12,7 +12,8 @@ public record PantallaPublicaResponse(
         String fecha,
         List<BarberoDto> barberos,
         List<CitaDto> citas,
-        YouTubeDto youtube) {
+        YouTubeDto youtube,
+        boolean modoLigero) {
 
     public record NegocioDto(String slug, String nombre, String logoUrl, String colorMarca) {
     }

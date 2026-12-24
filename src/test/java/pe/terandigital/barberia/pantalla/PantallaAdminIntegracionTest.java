@@ -72,6 +72,7 @@ class PantallaAdminIntegracionTest extends BaseIntegracionTest {
         assertEquals(200, ApiPruebaSoporte.estado(r), ApiPruebaSoporte.cuerpo(r));
         assertEquals("TV local", ApiPruebaSoporte.json(r, "$.nombre"));
         assertEquals(true, ApiPruebaSoporte.jsonCrudo(r, "$.activa"));
+        assertEquals(false, ApiPruebaSoporte.jsonCrudo(r, "$.modoLigero"));
         assertNull(ApiPruebaSoporte.jsonCrudo(r, "$.youtubeUrl"));
         assertNull(ApiPruebaSoporte.jsonCrudo(r, "$.youtube"));
         assertEquals(false, ApiPruebaSoporte.jsonCrudo(r, "$.tieneEnlace"));
@@ -85,12 +86,13 @@ class PantallaAdminIntegracionTest extends BaseIntegracionTest {
         assertEquals(200, ApiPruebaSoporte.estado(otra));
         assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM pantalla", Integer.class));
         Map<String, Object> fila = jdbcTemplate.queryForMap(
-                "SELECT negocio_id, nombre, token_hash, youtube_url, activa FROM pantalla");
+                "SELECT negocio_id, nombre, token_hash, youtube_url, activa, modo_ligero FROM pantalla");
         assertEquals(b.negocio().getId(), ((Number) fila.get("negocio_id")).longValue());
         assertEquals("TV local", fila.get("nombre"));
         assertNull(fila.get("token_hash"));
         assertNull(fila.get("youtube_url"));
         assertEquals(true, fila.get("activa"));
+        assertEquals(false, fila.get("modo_ligero"));
     }
 
     @Test
@@ -99,18 +101,20 @@ class PantallaAdminIntegracionTest extends BaseIntegracionTest {
         ApiPruebaSoporte.getConSesion(mockMvc, PANTALLA, b.dueno());
 
         MvcResult video = ApiPruebaSoporte.putConSesion(mockMvc, PANTALLA, """
-                {"youtubeUrl":"https://youtu.be/dQw4w9WgXcQ?t=3","activa":true,"nombre":"  TV   salón  "}
+                {"youtubeUrl":"https://youtu.be/dQw4w9WgXcQ?t=3","activa":true,"nombre":"  TV   salón  ","modoLigero":true}
                 """, b.dueno());
         assertEquals(200, ApiPruebaSoporte.estado(video), ApiPruebaSoporte.cuerpo(video));
         assertEquals("TV salón", ApiPruebaSoporte.json(video, "$.nombre"));
         assertEquals(true, ApiPruebaSoporte.jsonCrudo(video, "$.activa"));
+        assertEquals(true, ApiPruebaSoporte.jsonCrudo(video, "$.modoLigero"));
         assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", ApiPruebaSoporte.json(video, "$.youtubeUrl"));
         assertEquals("VIDEO", ApiPruebaSoporte.json(video, "$.youtube.tipo"));
         assertEquals("dQw4w9WgXcQ", ApiPruebaSoporte.json(video, "$.youtube.id"));
         Map<String, Object> fila = jdbcTemplate.queryForMap(
-                "SELECT youtube_url, nombre, activa FROM pantalla");
+                "SELECT youtube_url, nombre, activa, modo_ligero FROM pantalla");
         assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", fila.get("youtube_url"));
         assertEquals("TV salón", fila.get("nombre"));
+        assertEquals(true, fila.get("modo_ligero"));
 
         List<Auditoria> auditorias = auditoriaRepository
                 .findByNegocioIdAndEntidadAndEntidadIdOrderByCreadoEnAscIdAsc(
@@ -119,6 +123,7 @@ class PantallaAdminIntegracionTest extends BaseIntegracionTest {
         assertEquals("pantalla.configurar", auditorias.get(0).getAccion());
         assertTrue(auditorias.get(0).getDatosJson().contains("TV salón"));
         assertTrue(auditorias.get(0).getDatosJson().contains("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assertTrue(auditorias.get(0).getDatosJson().replace(" ", "").contains("\"modoLigero\":true"));
         assertFalse(auditorias.get(0).getDatosJson().toLowerCase().contains("token"));
         assertFalse(auditorias.get(0).getDatosJson().contains("token_hash"));
         // Actor dueño.
@@ -135,8 +140,9 @@ class PantallaAdminIntegracionTest extends BaseIntegracionTest {
         assertEquals("https://www.youtube.com/playlist?list=PLabc_123-XYZ", ApiPruebaSoporte.json(playlist, "$.youtubeUrl"));
         assertEquals("PLAYLIST", ApiPruebaSoporte.json(playlist, "$.youtube.tipo"));
         assertEquals("PLabc_123-XYZ", ApiPruebaSoporte.json(playlist, "$.youtube.id"));
-        // Sin nombre en el body conserva el anterior.
+        // Sin nombre ni modoLigero en el body conserva los anteriores.
         assertEquals("TV salón", ApiPruebaSoporte.json(playlist, "$.nombre"));
+        assertEquals(true, ApiPruebaSoporte.jsonCrudo(playlist, "$.modoLigero"));
 
         // URL inválida → 400, no guarda ni audita, y conserva la config previa.
         for (String url : new String[] {
@@ -172,11 +178,13 @@ class PantallaAdminIntegracionTest extends BaseIntegracionTest {
         assertNull(ApiPruebaSoporte.jsonCrudo(limpia, "$.youtube"));
         assertEquals(false, ApiPruebaSoporte.jsonCrudo(limpia, "$.activa"));
         assertEquals("TV salón", ApiPruebaSoporte.json(limpia, "$.nombre"));
+        assertEquals(true, ApiPruebaSoporte.jsonCrudo(limpia, "$.modoLigero"));
         Map<String, Object> trasLimpiar = jdbcTemplate.queryForMap(
-                "SELECT youtube_url, activa, nombre FROM pantalla");
+                "SELECT youtube_url, activa, nombre, modo_ligero FROM pantalla");
         assertNull(trasLimpiar.get("youtube_url"));
         assertEquals(false, trasLimpiar.get("activa"));
         assertEquals("TV salón", trasLimpiar.get("nombre"));
+        assertEquals(true, trasLimpiar.get("modo_ligero"));
 
         // null explícito también limpia.
         ApiPruebaSoporte.putConSesion(mockMvc, PANTALLA, """
@@ -188,6 +196,14 @@ class PantallaAdminIntegracionTest extends BaseIntegracionTest {
         assertEquals(200, ApiPruebaSoporte.estado(nulo), ApiPruebaSoporte.cuerpo(nulo));
         assertNull(ApiPruebaSoporte.jsonCrudo(nulo, "$.youtubeUrl"));
         assertNull(jdbcTemplate.queryForObject("SELECT youtube_url FROM pantalla", String.class));
+
+        // modoLigero explícito en false se guarda y se devuelve.
+        MvcResult normal = ApiPruebaSoporte.putConSesion(mockMvc, PANTALLA, """
+                {"youtubeUrl":null,"activa":true,"modoLigero":false}
+                """, b.dueno());
+        assertEquals(200, ApiPruebaSoporte.estado(normal), ApiPruebaSoporte.cuerpo(normal));
+        assertEquals(false, ApiPruebaSoporte.jsonCrudo(normal, "$.modoLigero"));
+        assertEquals(false, jdbcTemplate.queryForObject("SELECT modo_ligero FROM pantalla", Boolean.class));
     }
 
     @Test

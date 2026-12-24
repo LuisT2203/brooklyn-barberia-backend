@@ -2,6 +2,8 @@
 
 API REST de **Brooklyn Barbería 2.0** construida con **Spring Boot 4.2.1**, Java 21, MySQL 8, Flyway y Spring Security basado en sesión (sin JWT).
 
+> **Modo TV ligero (24/12/2026):** migración `V9` (`pantalla.modo_ligero BOOLEAN NOT NULL DEFAULT FALSE`); `PUT /api/admin/pantalla` acepta `modoLigero` opcional (si se omite conserva el valor), `GET /api/admin/pantalla` y `GET /api/publico/tv/{token}` devuelven `modoLigero`, y la auditoría `pantalla.configurar` lo registra. La TV lo aplica en el siguiente sondeo.
+>
 > **Vinculación de TV por código (23/12/2026):** migración `V8` (`pantalla.vinculacion_*`); la TV sin enlace pide un código de 6 dígitos + token de solicitud, el dueño aprueba con el código desde `/admin/pantallas` (o el QR que abre `?vincular=CODIGO`) y el token de la solicitud pasa a ser el token del enlace; el código vence a los 10 minutos, se guarda solo SHA-256, una solicitud nueva invalida la anterior y rotar el enlace limpia la vinculación. Detalle en “Bloque de cierre de demo → B. Migración V7, V8 y pantalla TV”.
 >
 > **Bloque de cierre de demo (20/12/2026):** migración `V7` (`pantalla` + `negocio.url_resena`); el barbero puede confirmar sus propias citas `PENDIENTE`; pantalla TV simple por token opaco (solo hash SHA-256 en base, polling público cada 10 s, YouTube normalizado; sin pairing en ese bloque —V8 lo agrega después—, sin SSE/heartbeat); link de reseña configurable (solo dueño, lectura para el barbero) para mostrar QR al finalizar. Detalle completo en la sección “Bloque de cierre de demo”.
@@ -87,7 +89,7 @@ Las credenciales demo **no se publican en este README**. Las crea el seed local 
   - Para volver al seed demo limpio: detener el backend, borrar `auditoria`, `cita` y `cliente` de `barberia`, y arrancar de nuevo (el seed las vuelve a crear si ambas tablas están vacías).
 - Todas las contraseñas se guardan con **BCrypt (fuerza 12)**. El seed está controlado por `app.seed-demo` (desactivado en `prod` y `test` por defecto). En producción solo debe ejecutarse de forma puntual con `APP_SEED_DEMO=true` y volver a `false` después.
 
-## Esquema (Flyway V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8)
+## Esquema (Flyway V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9)
 
 - **`V1__crear_negocio_y_usuario_admin.sql`**: crea `negocio` y `usuario_admin` (se conserva intacta como historial Flyway).
 - **`V2__crear_servicios_barberos_y_usuario.sql`**: `barbero`, `servicio`, `servicio_barbero`; renombra `usuario_admin` → `usuario` y agrega `barbero_id` único (FK `RESTRICT`).
@@ -106,6 +108,7 @@ Las credenciales demo **no se publican en este README**. Las crea el seed local 
 - **`V7__demo_tv_y_resena.sql`**: crea **`pantalla`** (`id` BIGINT AI PK, `negocio_id` BIGINT NOT NULL `UNIQUE` FK → `negocio` `RESTRICT`, `nombre` VARCHAR(80) NOT NULL DEFAULT `'TV local'`, `token_hash` CHAR(64) `ascii_bin` NULL `UNIQUE`, `youtube_url` VARCHAR(500) NULL, `activa` BOOLEAN NOT NULL DEFAULT TRUE, `creado_en`/`actualizado_en` DATETIME(6)) y agrega **`negocio.url_resena`** VARCHAR(500) NULL. La migración **no inserta filas**: el panel crea la pantalla por defecto al consultarla y los negocios existentes quedan con `url_resena = NULL`. No hay `codigo_emparejamiento`, `layout`, `ultimo_latido_en`, SSE ni heartbeat (queda para una TV completa posterior). Aplicada sobre la base dev existente sin perder datos (se conservaron los 7 clientes con sus tokens, 8 citas, 1 auditoría y 2 `SELLO_CITA` previos).
 
 - **`V8__vinculacion_tv.sql`**: agrega a `pantalla` `vinculacion_solicitud_hash` CHAR(64) `ascii_bin` NULL `UNIQUE` (`uk_pantalla_vinculacion_solicitud`), `vinculacion_codigo_hash` CHAR(64) `ascii_bin` NULL `UNIQUE` (`uk_pantalla_vinculacion_codigo`), `vinculacion_expira_en` DATETIME(6) NULL y `vinculacion_aprobada_en` DATETIME(6) NULL. No crea tablas ni inserta filas.
+- **`V9__modo_tv_ligero.sql`**: agrega `pantalla.modo_ligero` BOOLEAN NOT NULL DEFAULT FALSE. No crea tablas ni inserta filas; las pantallas existentes quedan en modo normal hasta que el dueño active el modo ligero.
 
 Regla de datos de usuarios: `rol = BARBERO` exige `barbero_id` del mismo negocio y único; `rol = DUENO` lleva `barbero_id` null. Un usuario `BARBERO` solo inicia sesión si `usuario.activo = true` **y** `barbero.activo = true`; si se desactiva cualquiera de los dos, la sesión viva deja de servir (401 en endpoints protegidos y `/me`).
 
@@ -782,22 +785,23 @@ Para probar el 429, repite 5 veces un login con contraseña incorrecta desde la 
 - El dueño conserva su confirmación admin (`POST /api/admin/citas/{id}/confirmar`, 200). El barbero no puede usar el endpoint admin (403); el dueño no puede usar el del barbero (403); sin sesión 401; sin CSRF 403.
 - Una reserva pública `PENDIENTE` confirmada por su barbero pasa a `CONFIRMADA` y el job de expiración deja de expirarla (aunque conserve `retencion_hasta`).
 
-### B. Migración V7, V8 y pantalla TV
+### B. Migración V7, V8, V9 y pantalla TV
 
 - **`V7__demo_tv_y_resena.sql`**: `pantalla` (una por negocio, `negocio_id UNIQUE`, `nombre` VARCHAR(80) default `'TV local'`, `token_hash` CHAR(64) `ascii_bin` NULL UNIQUE, `youtube_url` VARCHAR(500) NULL, `activa` BOOLEAN default TRUE, timestamps) y `negocio.url_resena` VARCHAR(500) NULL. Sin emparejamiento por código en ese momento (llega en `V8`), sin SSE ni heartbeat; la migración no inserta filas.
 - **`V8__vinculacion_tv.sql`**: suma a `pantalla` `vinculacion_solicitud_hash`, `vinculacion_codigo_hash` (CHAR(64) `ascii_bin` NULL `UNIQUE` cada uno), `vinculacion_expira_en` y `vinculacion_aprobada_en` (DATETIME(6) NULL). La migración no inserta filas ni toca `token_hash`: los enlaces ya generados siguen sirviendo hasta que se apruebe una vinculación o se rote el enlace.
+- **`V9__modo_tv_ligero.sql`**: suma `modo_ligero` BOOLEAN NOT NULL DEFAULT FALSE (modo normal por defecto).
 
 #### Endpoints del dueño (solo `DUENO`, con CSRF)
 
 - `GET /api/admin/pantalla` → crea la fila por defecto (`nombre: "TV local"`, `activa: true`, sin YouTube ni enlace) si falta y devuelve:
 ```json
-{ "id": 1, "nombre": "TV local", "activa": true, "youtubeUrl": null, "youtube": null, "tieneEnlace": false }
+{ "id": 1, "nombre": "TV local", "activa": true, "modoLigero": false, "youtubeUrl": null, "youtube": null, "tieneEnlace": false }
 ```
-  Nunca devuelve token ni hash. `youtubeUrl` es la URL canónica guardada; `youtube` es `{ "tipo": "VIDEO" | "PLAYLIST", "id": "..." }` o `null`; `tieneEnlace` indica si existe `token_hash`.
-- `PUT /api/admin/pantalla` body `{ "youtubeUrl": "string|null", "activa": boolean, "nombre"?: "string" }`:
+  Nunca devuelve token ni hash. `youtubeUrl` es la URL canónica guardada; `youtube` es `{ "tipo": "VIDEO" | "PLAYLIST", "id": "..." }` o `null`; `modoLigero` indica si la TV está en modo ligero; `tieneEnlace` indica si existe `token_hash`.
+- `PUT /api/admin/pantalla` body `{ "youtubeUrl": "string|null", "activa": boolean, "nombre"?: "string", "modoLigero"?: boolean }`:
   * `youtubeUrl`: vacío/null → borra el video; si no, valida YouTube, canonicaliza y guarda; inválido → **400** con mensaje claro y sin cambios.
-  * `activa` obligatorio (null → 400). `nombre` opcional: si viene se recorta/colapsa (vacío → 400, >80 → 400); si se omite conserva el actual.
-  * Audita `pantalla.configurar` (sin tokens) y devuelve la configuración (mismo shape que GET).
+  * `activa` obligatorio (null → 400). `nombre` opcional: si viene se recorta/colapsa (vacío → 400, >80 → 400); si se omite conserva el actual. `modoLigero` opcional: si viene `true`/`false` se guarda; si se omite conserva el actual.
+  * Audita `pantalla.configurar` (sin tokens; incluye `modoLigero`) y devuelve la configuración (mismo shape que GET).
 - `POST /api/admin/pantalla/enlace` → genera un token aleatorio de 32 bytes en base64url sin padding (43 caracteres `[A-Za-z0-9_-]`), guarda **solo su SHA-256 en hex** (64 caracteres `[0-9a-f]`) en `pantalla.token_hash`, reemplaza el hash anterior (el enlace viejo deja de servir al instante), limpia los cuatro campos de vinculación (`vinculacion_solicitud_hash`, `vinculacion_codigo_hash`, `vinculacion_expira_en`, `vinculacion_aprobada_en`) y devuelve **200** `{ "urlTv": "/tv/{token}" }`. El token plano se muestra únicamente en esta respuesta; nunca se guarda, no va en GET, ni en auditoría (`pantalla.rotar_enlace` guarda solo `pantallaId` y `enlaceRotado: true`) ni en logs.
 - `POST /api/admin/pantalla/vincular` body `{ "codigo": "123456" }` (solo `DUENO`, CSRF): aprueba la solicitud pendiente iniciada por la TV. Recorta espacios/guiones y exige exactamente 6 dígitos (si no → **400**). Valida en orden: solicitud pendiente existente, no aprobada antes, no vencida (10 minutos) y código coincidente (comparación en tiempo constante sobre el SHA-256); cualquier fallo → **400** con mensaje claro y sin cambios. Al aprobar: `token_hash = vinculacion_solicitud_hash` (el enlace anterior deja de servir), limpia `vinculacion_codigo_hash` y `vinculacion_expira_en`, conserva `vinculacion_solicitud_hash` y guarda `vinculacion_aprobada_en`; audita `pantalla.vincular` (`pantallaId`, `vinculada: true`, sin token/código/hash) y devuelve el mismo shape que `GET /api/admin/pantalla` con `tieneEnlace: true`. El código usado no se puede reutilizar (→ 400). Mientras la solicitud está pendiente, el enlace activo anterior sigue sirviendo; solo se reemplaza al aprobar.
 
@@ -826,10 +830,11 @@ Para probar el 429, repite 5 veces un login con contraseña incorrecta desde la 
     { "inicio": "11:00", "fin": "11:50", "servicioNombre": "Corte + barba", "clienteNombre": "Sofía L.", "barberoId": 3, "barberoNombre": "Santi", "estado": "CONFIRMADA" },
     { "inicio": "11:30", "fin": "12:10", "servicioNombre": "Corte fade", "clienteNombre": "Esteban R.", "barberoId": 2, "barberoNombre": "Dani", "estado": "EN_ATENCION" }
   ],
-  "youtube": { "tipo": "VIDEO", "id": "dQw4w9WgXcQ" }
+  "youtube": { "tipo": "VIDEO", "id": "dQw4w9WgXcQ" },
+  "modoLigero": false
 }
 ```
-- `fecha` = fecha local actual del negocio (`America/Lima`, Clock inyectable). Solo citas de hoy en estado `CONFIRMADA` o `EN_ATENCION` (excluye `PENDIENTE`, `COMPLETADA`, `NO_ASISTIO`, `CANCELADA`, `EXPIRADA` y otros días), ordenadas por `inicio` y luego por nombre de barbero (+ id). `barberos` = todos los activos del negocio en orden estable (`orden`, `nombre`, `id`), tengan o no citas. `clienteNombre` = nombre corto seguro (`NombreCorto`: p. ej. “Juan P.”). `youtube` = `{tipo,id}` derivado de la URL guardada o `null`. **Nunca** incluye teléfonos, IDs de cliente, correos, notas ni IDs internos de cita.
+- `fecha` = fecha local actual del negocio (`America/Lima`, Clock inyectable). Solo citas de hoy en estado `CONFIRMADA` o `EN_ATENCION` (excluye `PENDIENTE`, `COMPLETADA`, `NO_ASISTIO`, `CANCELADA`, `EXPIRADA` y otros días), ordenadas por `inicio` y luego por nombre de barbero (+ id). `barberos` = todos los activos del negocio en orden estable (`orden`, `nombre`, `id`), tengan o no citas. `clienteNombre` = nombre corto seguro (`NombreCorto`: p. ej. “Juan P.”). `youtube` = `{tipo,id}` derivado de la URL guardada o `null`; `modoLigero` = valor guardado en `pantalla.modo_ligero`. **Nunca** incluye teléfonos, IDs de cliente, correos, notas ni IDs internos de cita.
 - La `pantalla` puede desactivarse o rotarse en cualquier momento: el próximo poll recibe 404 y la TV borra la agenda.
 
 ### C. Reseña post-atención (link configurable)
@@ -848,7 +853,7 @@ Para probar el 429, repite 5 veces un login con contraseña incorrecta desde la 
 
 ### Limitaciones y deuda del bloque
 
-- TV con vinculación por código de 6 dígitos + QR (V8) y polling cada 10 s; sigue sin SSE, sin heartbeat/estado “en línea”, sin múltiples pantallas ni layout configurable: una fila `pantalla` por negocio (instalación de negocio único: la solicitud pública toma el primer negocio por id). El código vence a los 10 minutos, es de un solo uso y pedir una solicitud nueva reemplaza la anterior; el enlace directo se muestra una sola vez y rotarlo invalida la TV.
+- TV con vinculación por código de 6 dígitos + QR (V8), modo TV ligero (V9) y polling cada 10 s; sigue sin SSE, sin heartbeat/estado “en línea”, sin múltiples pantallas ni layout configurable: una fila `pantalla` por negocio (instalación de negocio único: la solicitud pública toma el primer negocio por id). El código vence a los 10 minutos, es de un solo uso y pedir una solicitud nueva reemplaza la anterior; el enlace directo se muestra una sola vez y rotarlo invalida la TV.
 - YouTube depende del navegador y de la red del local: autoplay/mute sujetos a la política del navegador (se inicia muteado y hay botón opcional “Activar sonido” que recarga el `src` con `mute=0`); anuncios, restricciones regionales o videos no embebibles los maneja YouTube (el iframe `youtube-nocookie.com` puede mostrar “Este video no está disponible” o “Este contenido no se puede reproducir”). La TV suma un botón **“Reintentar video”** que recrea el iframe (`&reintento=N`) sin recargar la agenda ni perder el polling. En la verificación headless el embed cargó el reproductor pero YouTube mostró video no disponible por red/región; el `src`, `allow`, `referrerpolicy` y el reintento quedaron verificados y la agenda sigue visible. **Recomendación de producción:** no usar mixes autogenerados de YouTube (`list=RDEM...`, como `RDEMZYwlUwlvmWRDhd-y80gzig` guardado en producción) porque YouTube los marca como no reproducibles de forma intermitente; reemplazarlo desde el panel por un video o playlist propio y estable.
 - Sin pantalla completa automática/kiosco: se abre con el botón Abrir TV; en producción conviene HTTPS para cámara/escáner y para el kiosco.
 - Reseña solo al Finalizar (dueño en acción rápida/banner o detalle, y barbero en su agenda); no se muestra tras “Registrar visita (+1)” en escáner (queda como mejora opcional). Sin envío automático por WhatsApp ni cooldown.
@@ -859,6 +864,7 @@ Para probar el 429, repite 5 veces un login con contraseña incorrecta desde la 
 
 `src/test/java/...` cubre **205 pruebas** (todas en verde); `.\mvnw.cmd test` → 205 tests / 0 failures; `.\mvnw.cmd clean package` OK.
 
+- **Cobertura V9 (sin pruebas nuevas, 205 en total):** `PantallaAdminIntegracionTest` valida `modoLigero` por defecto `false`, guardar `true`, conservarlo al omitirlo, volver a `false` y auditoría `pantalla.configurar`; `PantallaPublicaIntegracionTest` valida que el endpoint público exponga `modoLigero`. La verificación manual del modo ligero en la TV se hizo en el frontend (ver README del frontend).
 - **Nuevas de vinculación de TV por código — V8 (4):**
   - `PantallaVinculacionIntegracionTest` (4, extiende `PublicoBaseIntegracionTest`, reloj mutable): la TV pide código/solicitud (43 chars) → `PENDIENTE` y el token de solicitud todavía no abre la agenda (404); el dueño aprueba con el código → `tieneEnlace` true sin exponer token/hash, la solicitud pasa a `APROBADA`, el mismo token abre la agenda y el enlace anterior queda 404; en base `token_hash = vinculacion_solicitud_hash = SHA-256(solicitud)`, código/vencimiento se limpian, `vinculacion_aprobada_en` queda y la auditoría `pantalla.vincular` no guarda token/hash; reusar el código → 400. Código incorrecto o formato inválido → 400 sin tocar la solicitud; con el reloj +11 min el estado pasa a `EXPIRADA`, aprobar → 400 y el token de solicitud sigue 404. Una solicitud nueva invalida la anterior (estado 404, código viejo 400); rotar el enlace invalida la solicitud aprobada. Permisos: sin sesión 401 (con CSRF válido), barbero 403, dueño sin CSRF 403.
 - **Nuevas del bloque de cierre de demo (18):**

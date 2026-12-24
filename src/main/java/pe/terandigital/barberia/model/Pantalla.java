@@ -69,6 +69,10 @@ public class Pantalla {
     @Column(name = "activa", nullable = false)
     private boolean activa = true;
 
+    /** Modo TV ligero: sin YouTube automatico, sin animaciones ni efectos pesados. */
+    @Column(name = "modo_ligero", nullable = false)
+    private boolean modoLigero = false;
+
     @Column(name = "creado_en", nullable = false, updatable = false)
     private Instant creadoEn;
 
@@ -171,6 +175,14 @@ public class Pantalla {
 
     public void setActiva(boolean activa) {
         this.activa = activa;
+    }
+
+    public boolean isModoLigero() {
+        return modoLigero;
+    }
+
+    public void setModoLigero(boolean modoLigero) {
+        this.modoLigero = modoLigero;
     }
 
     public Instant getCreadoEn() {

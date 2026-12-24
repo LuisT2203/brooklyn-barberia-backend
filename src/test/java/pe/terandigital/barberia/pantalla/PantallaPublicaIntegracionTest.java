@@ -149,6 +149,7 @@ class PantallaPublicaIntegracionTest extends PublicoBaseIntegracionTest {
         // YouTube normalizado.
         assertEquals("VIDEO", ApiPruebaSoporte.json(r, "$.youtube.tipo"));
         assertEquals("vid_123-ABC", ApiPruebaSoporte.json(r, "$.youtube.id"));
+        assertEquals(false, ApiPruebaSoporte.jsonCrudo(r, "$.modoLigero"));
 
         // Nunca datos sensibles: ni teléfonos, ni IDs de cliente, ni nombres completos, ni IDs
         // internos de cita/negocio, ni token/hash.
@@ -168,6 +169,17 @@ class PantallaPublicaIntegracionTest extends PublicoBaseIntegracionTest {
         assertEquals("PLAYLIST", ApiPruebaSoporte.json(playlist, "$.youtube.tipo"));
         assertEquals("PLtv_123", ApiPruebaSoporte.json(playlist, "$.youtube.id"));
         assertEquals(5, ((List<?>) ApiPruebaSoporte.jsonCrudo(playlist, "$.citas")).size());
+
+        // Modo TV ligero guardado desde el panel viaja al endpoint público.
+        MvcResult conLigero = ApiPruebaSoporte.putConSesion(mockMvc, "/api/admin/pantalla",
+                "{\"youtubeUrl\":\"https://music.youtube.com/playlist?list=PLtv_123\",\"activa\":true,\"modoLigero\":true}",
+                admin);
+        assertEquals(200, ApiPruebaSoporte.estado(conLigero), ApiPruebaSoporte.cuerpo(conLigero));
+        assertEquals(true, ApiPruebaSoporte.jsonCrudo(conLigero, "$.modoLigero"));
+        MvcResult ligero = mockMvc.perform(get("/api/publico/tv/" + token)).andReturn();
+        assertEquals(200, ApiPruebaSoporte.estado(ligero), ApiPruebaSoporte.cuerpo(ligero));
+        assertEquals(true, ApiPruebaSoporte.jsonCrudo(ligero, "$.modoLigero"));
+        assertEquals("PLtv_123", ApiPruebaSoporte.json(ligero, "$.youtube.id"));
 
         configurar(admin, null, true);
         MvcResult sinVideo = mockMvc.perform(get("/api/publico/tv/" + token)).andReturn();

@@ -54,12 +54,12 @@ import pe.terandigital.barberia.util.YouTubeUrl;
  * Pantalla TV simple (demo) y enlace público por token:
  * <ul>
  *   <li>Dueño: obtiene la configuración (crea la fila por defecto si falta), guarda nombre,
- *       {@code activa} y URL de YouTube validada/canonicalizada, y genera/rota el enlace de TV.
+ *       {@code activa}, {@code modoLigero} y URL de YouTube validada/canonicalizada, y genera/rota el enlace de TV.
  *       El token aleatorio (43 chars) se devuelve una sola vez y solo se persiste su SHA-256.</li>
  *   <li>TV: {@code GET /api/publico/tv/{token}} resuelve el hash a una pantalla activa, consume
  *       el bucket de consultas por IP y devuelve la agenda de hoy (solo CONFIRMADA y EN_ATENCION,
- *       nombre corto del cliente, sin teléfonos ni IDs de cliente) con barberos activos y el
- *       YouTube normalizado. Token inválido o pantalla inactiva → 404 genérico.</li>
+ *       nombre corto del cliente, sin teléfonos ni IDs de cliente) con barberos activos, el
+ *       YouTube normalizado y {@code modoLigero}. Token inválido o pantalla inactiva → 404 genérico.</li>
  * </ul>
  */
 @Service
@@ -149,6 +149,9 @@ public class PantallaService {
             pantalla.setNombre(nombreSolicitado);
         }
         pantalla.setActiva(solicitud.activa());
+        if (solicitud.modoLigero() != null) {
+            pantalla.setModoLigero(solicitud.modoLigero());
+        }
         pantalla.setYoutubeUrl(video == null ? null : video.urlCanonica());
         pantalla.setActualizadoEn(ahora);
         Pantalla guardada = pantallaRepository.saveAndFlush(pantalla);
@@ -157,6 +160,7 @@ public class PantallaService {
         datos.put("pantallaId", guardada.getId());
         datos.put("nombre", guardada.getNombre());
         datos.put("activa", guardada.isActiva());
+        datos.put("modoLigero", guardada.isModoLigero());
         datos.put("youtubeUrl", guardada.getYoutubeUrl());
         datos.put("youtubeTipo", video == null ? null : video.tipo());
         datos.put("youtubeId", video == null ? null : video.id());
@@ -371,7 +375,8 @@ public class PantallaService {
                 negocio.getNombre(),
                 negocio.getLogoUrl(),
                 negocio.getColorMarca());
-        return new PantallaPublicaResponse(negocioDto, hoy.toString(), barberos, citas, youtube);
+        return new PantallaPublicaResponse(
+                negocioDto, hoy.toString(), barberos, citas, youtube, pantalla.isModoLigero());
     }
 
     // ------------------------------------------------------------------ Internos
@@ -384,8 +389,8 @@ public class PantallaService {
             jdbcTemplate.update(
                     """
                     INSERT IGNORE INTO pantalla
-                        (negocio_id, nombre, token_hash, youtube_url, activa, creado_en, actualizado_en)
-                    VALUES (?, ?, NULL, NULL, TRUE, ?, ?)
+                        (negocio_id, nombre, token_hash, youtube_url, activa, modo_ligero, creado_en, actualizado_en)
+                    VALUES (?, ?, NULL, NULL, TRUE, FALSE, ?, ?)
                     """,
                     negocioId, Pantalla.NOMBRE_POR_DEFECTO, ahoraUtc, ahoraUtc);
             return pantallaRepository.findByNegocioId(negocioId)

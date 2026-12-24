@@ -12,6 +12,7 @@ public record PantallaConfigResponse(
         Long id,
         String nombre,
         boolean activa,
+        boolean modoLigero,
         String youtubeUrl,
         YouTubeDto youtube,
         boolean tieneEnlace) {
@@ -27,6 +28,7 @@ public record PantallaConfigResponse(
                 pantalla.getId(),
                 pantalla.getNombre(),
                 pantalla.isActiva(),
+                pantalla.isModoLigero(),
                 pantalla.getYoutubeUrl(),
                 video == null ? null : new YouTubeDto(video.tipo(), video.id()),
                 pantalla.getTokenHash() != null);
