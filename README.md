@@ -424,6 +424,55 @@ Respuesta de `GET /api/admin/clientes/{id}` (`ClienteDetalleResponse`): los mism
 - **Bloqueo:** un cliente bloqueado no se puede usar en `POST /api/admin/citas` (**400**). Sus citas existentes no se cancelan ni modifican; bloquear/desbloquear no borra historial.
 - Auditoría: `cliente.crear`, `cliente.editar`, `cliente.bloquear`, `cliente.desbloquear` (misma transacción; `datos_json` con `clienteId`, teléfono o campos; sin contraseñas).
 
+### Estadísticas del negocio (solo `DUENO`, 24/12/2026)
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/api/admin/estadisticas?desde=YYYY-MM-DD&hasta=YYYY-MM-DD` | Indicadores del negocio en el rango local inclusivo `[desde, hasta]`. `desde` y `hasta` son opcionales: si faltan ambos usa del 1.º del mes en curso a hoy en la zona del negocio (`America/Lima`); si viene solo uno → **400** `"Debes indicar desde y hasta juntos"`; `desde > hasta` → **400**; más de 366 días → **400** `"El rango de fechas no puede superar 366 días"`; fecha inválida → **400** `"Solicitud inválida"`. Solo `DUENO`: sin sesión **401**, barbero **403**. Sin migración nueva (la base sigue en `V9`). |
+
+Respuesta (`EstadisticasResponse`), resumida:
+
+```json
+{
+  "desde": "2026-12-01",
+  "hasta": "2026-12-24",
+  "zonaHoraria": "America/Lima",
+  "moneda": "PEN",
+  "generadoEn": "2026-12-24T15:00:00Z",
+  "resumen": {
+    "ingresosTotales": 50.00,
+    "serviciosCompletados": 2,
+    "ticketPromedio": 25.00,
+    "citasTotales": 8,
+    "citasCanceladas": 0,
+    "citasNoAsistio": 0,
+    "clientesAtendidos": 2,
+    "clientesNuevos": 2,
+    "clientesRecurrentes": 0,
+    "reservasPublicas": 1,
+    "reservasManuales": 7
+  },
+  "fidelidad": { "sellosOtorgados": 2, "sellosDescontados": 0, "visitasRegistradas": 0, "premiosCanjeados": 0 },
+  "serieDiaria": [ { "fecha": "2026-12-23", "citas": 8, "completadas": 2, "ingresos": 50.00 } ],
+  "porServicio": [ { "servicio": "Corte clásico", "completadas": 2, "ingresos": 50.00 } ],
+  "porBarbero": [ { "barberoId": 2, "barberoNombre": "Dani", "citasTotales": 3, "completadas": 1, "canceladas": 0, "noAsistio": 0, "ingresos": 25.00, "ticketPromedio": 25.00 } ],
+  "porEstado": [ { "estado": "PENDIENTE", "cantidad": 0 } ],
+  "porOrigen": [ { "origen": "ADMIN", "cantidad": 7 }, { "origen": "PUBLICA", "cantidad": 1 } ],
+  "porDiaSemana": [ { "dia": "LUN", "citas": 0 } ],
+  "porHora": [ { "hora": "10:00", "citas": 3 } ],
+  "topClientes": [ { "clienteId": 4, "nombre": "Bruno C.", "completadas": 1, "ingresos": 25.00 } ]
+}
+```
+
+- **Sin cambios de esquema:** lee `cita` (con `cliente` y `barbero`) y `evento_sello` del negocio de la sesión. Agrupa por fecha/hora **local** del negocio: `cita.inicio` convertido con `TiempoNegocio.zona(negocio.zonaHoraria)` y `evento_sello.creado_en`; la consulta se hace con límites UTC `[desde 00:00, hasta+1 00:00)`.
+- **Ingresos:** `SUM(cita.precio)` de citas `COMPLETADA` del rango = facturación bruta **estimada** con el precio snapshot. No incluye visitas sin cita (`VISITA_LOCAL`), descuentos, propinas ni medios de pago; no hay cierre de caja. `ticketPromedio = ingresos / serviciosCompletados` (2 decimales, `0.00` si no hay).
+- **Series y rankings:** `serieDiaria` devuelve un elemento por cada fecha del rango (aunque quede en cero); `porServicio` solo servicios con citas `COMPLETADA` agrupados por `servicio_nombre` snapshot; `porBarbero` incluye a los barberos con citas en el rango (de cualquier estado), con `ingresos` y `ticketPromedio` de sus completadas; `porEstado` devuelve los 7 estados del enum en orden y `porOrigen` ambos orígenes (`ADMIN`, `PUBLICA`), incluso en cero.
+- **Demanda:** `porDiaSemana` (LUN…DOM) y `porHora` (horas locales con citas, 00:00–23:00) cuentan **todas** las citas agendadas del rango, sin importar su estado.
+- **Clientes:** `clientesAtendidos` = clientes distintos con al menos una cita `COMPLETADA` en el rango. "Nuevo" = su primera cita `COMPLETADA` histórica cae dentro del rango; "recurrente" = ya tenía una anterior. `topClientes` = máximo 5 por completadas e ingresos.
+- **Fidelidad (por `evento_sello.creado_en` en el rango):** `sellosOtorgados` = suma de deltas positivos; `sellosDescontados` = suma de valores absolutos de deltas negativos (canjes y ajustes negativos); `visitasRegistradas` = eventos `VISITA_LOCAL`; `premiosCanjeados` = eventos `CANJE`.
+- **Solo lectura:** no escribe auditoría ni modifica datos. Aislamiento por `negocio_id` de la sesión (probado con dos negocios).
+- **Pantalla:** `/admin/estadisticas` (enlace "Estadísticas" en el panel) con presets Hoy / 7 días / Este mes / Mes anterior, rango personalizado, tarjetas, gráfico de barras diario y secciones; muestra siempre el aviso de que los ingresos son estimados. Detalle en `frontend/README.md`.
+
 ### Agenda y acciones del barbero (solo `BARBERO`)
 
 | Método | Ruta | Descripción |
@@ -862,9 +911,10 @@ Para probar el 429, repite 5 veces un login con contraseña incorrecta desde la 
 
 ## Pruebas
 
-`src/test/java/...` cubre **205 pruebas** (todas en verde); `.\mvnw.cmd test` → 205 tests / 0 failures; `.\mvnw.cmd clean package` OK.
+`src/test/java/...` cubre **208 pruebas** (todas en verde); `.\mvnw.cmd test` → 208 tests / 0 failures; `.\mvnw.cmd clean package` OK.
 
-- **Cobertura V9 (sin pruebas nuevas, 205 en total):** `PantallaAdminIntegracionTest` valida `modoLigero` por defecto `false`, guardar `true`, conservarlo al omitirlo, volver a `false` y auditoría `pantalla.configurar`; `PantallaPublicaIntegracionTest` valida que el endpoint público exponga `modoLigero`. La verificación manual del modo ligero en la TV se hizo en el frontend (ver README del frontend).
+- **Nuevas de estadísticas del negocio (3, 24/12/2026):** `EstadisticasIntegracionTest` (reloj fijo 24/12/2026 21:30 Lima) valida: agregación de citas y fidelidad en el rango con límites UTC/hora local (`23:30` del 21 cuenta en el 21; `00:15` del 22 en el 22; `23:45` del 20 y `00:00` del 23 excluidas), solo `COMPLETADA` suma ingresos con precio snapshot (ej. `22.00`), ticket promedio, rankings por servicio/barbero, estados (7 en orden), origen, demanda por día de semana y hora, clientes nuevos vs. recurrentes (primera completada histórica), top clientes, sellos otorgados/descontados/visitas/premios y exclusión de otro negocio; el otro dueño solo ve lo suyo. Valida rango por defecto (1.º del mes a hoy local aunque en UTC ya sea el día siguiente), rango invertido, fecha faltante, 366 días permitidos vs. 367 rechazados, un solo día, fecha mal formada y permisos (401 sin sesión, 403 barbero, 200 dueño). Cubre además el JSON de la respuesta y la ausencia de migración nueva.
+- **Cobertura V9:** `PantallaAdminIntegracionTest` valida `modoLigero` por defecto `false`, guardar `true`, conservarlo al omitirlo, volver a `false` y auditoría `pantalla.configurar`; `PantallaPublicaIntegracionTest` valida que el endpoint público exponga `modoLigero`. La verificación manual del modo ligero en la TV se hizo en el frontend (ver README del frontend).
 - **Nuevas de vinculación de TV por código — V8 (4):**
   - `PantallaVinculacionIntegracionTest` (4, extiende `PublicoBaseIntegracionTest`, reloj mutable): la TV pide código/solicitud (43 chars) → `PENDIENTE` y el token de solicitud todavía no abre la agenda (404); el dueño aprueba con el código → `tieneEnlace` true sin exponer token/hash, la solicitud pasa a `APROBADA`, el mismo token abre la agenda y el enlace anterior queda 404; en base `token_hash = vinculacion_solicitud_hash = SHA-256(solicitud)`, código/vencimiento se limpian, `vinculacion_aprobada_en` queda y la auditoría `pantalla.vincular` no guarda token/hash; reusar el código → 400. Código incorrecto o formato inválido → 400 sin tocar la solicitud; con el reloj +11 min el estado pasa a `EXPIRADA`, aprobar → 400 y el token de solicitud sigue 404. Una solicitud nueva invalida la anterior (estado 404, código viejo 400); rotar el enlace invalida la solicitud aprobada. Permisos: sin sesión 401 (con CSRF válido), barbero 403, dueño sin CSRF 403.
 - **Nuevas del bloque de cierre de demo (18):**

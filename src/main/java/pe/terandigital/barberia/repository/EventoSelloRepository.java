@@ -56,4 +56,16 @@ public interface EventoSelloRepository extends JpaRepository<EventoSello, Long> 
     Optional<EventoSello> findByClaveIdempotencia(String claveIdempotencia);
 
     boolean existsByCitaId(Long citaId);
+
+    /** Eventos de fidelidad del negocio creados en un rango UTC [desde, hasta), para estadísticas. */
+    @Query("""
+            select e from EventoSello e
+            where e.negocio.id = :negocioId
+              and e.creadoEn >= :desde and e.creadoEn < :hasta
+            order by e.creadoEn asc, e.id asc
+            """)
+    List<EventoSello> delRango(
+            @Param("negocioId") Long negocioId,
+            @Param("desde") java.time.Instant desde,
+            @Param("hasta") java.time.Instant hasta);
 }

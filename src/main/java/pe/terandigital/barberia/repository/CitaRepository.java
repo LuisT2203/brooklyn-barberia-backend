@@ -59,6 +59,36 @@ public interface CitaRepository extends JpaRepository<Cita, Long> {
             @Param("desde") Instant desde,
             @Param("hasta") Instant hasta);
 
+    /** Citas del negocio en un rango UTC [desde, hasta), con cliente y barbero, para estadísticas. */
+    @Query("""
+            select c from Cita c
+            join fetch c.cliente
+            join fetch c.barbero
+            where c.negocio.id = :negocioId
+              and c.inicio >= :desde and c.inicio < :hasta
+            order by c.inicio asc, c.id asc
+            """)
+    List<Cita> delRango(
+            @Param("negocioId") Long negocioId,
+            @Param("desde") Instant desde,
+            @Param("hasta") Instant hasta);
+
+    /**
+     * Primera cita COMPLETADA (inicio más antiguo) de cada cliente indicado dentro del negocio.
+     * Base para distinguir clientes nuevos y recurrentes en las estadísticas.
+     */
+    @Query("""
+            select c.cliente.id, min(c.inicio) from Cita c
+            where c.negocio.id = :negocioId
+              and c.estado = :estado
+              and c.cliente.id in :clienteIds
+            group by c.cliente.id
+            """)
+    List<Object[]> primeraCitaCompletadaPorClientes(
+            @Param("negocioId") Long negocioId,
+            @Param("estado") EstadoCita estado,
+            @Param("clienteIds") Collection<Long> clienteIds);
+
     /** Citas activas que se solapan con [inicio, fin) para calcular disponibilidad (sin lock). */
     @Query("""
             select c from Cita c
