@@ -131,6 +131,7 @@ Regla de datos de usuarios: `rol = BARBERO` exige `barbero_id` del mismo negocio
 | `POST` | `/api/admin/auth/login` | Público + CSRF | Body `{ "correo": "...", "contrasena": "..." }`. 200 + cookie `JSESSIONID` + `{ usuario, negocio }`; 400 validación; 401 genérico; 429 bloqueo. |
 | `POST` | `/api/admin/auth/logout` | Sesión (ambos roles) + CSRF | Invalida la sesión. 204 sin cuerpo. |
 | `GET` | `/api/admin/auth/me` | Sesión (ambos roles) | 200 `{ usuario, negocio }`; 401 sin sesión o si el usuario/barbero fue desactivado. |
+| `GET` | `/api/admin/auth/accesos` | Sesión (`DUENO`) | Últimos 50 inicios de sesión exitosos: `{ id, fecha, usuarioId, correo, rol, ip }` (fecha/hora local del negocio; sin contraseñas ni hashes). |
 | `GET` | `/api/admin/negocio` | Sesión (`DUENO`) | Datos del negocio del dueño autenticado (sale de la sesión, nunca de un id/body/query). |
 
 `usuario` en `login`/`me`:
@@ -147,6 +148,8 @@ Regla de datos de usuarios: `rol = BARBERO` exige `barbero_id` del mismo negocio
 ```
 
 Para el dueño, `barberoId` y `barberoNombre` son `null`. Nunca se devuelve el hash. Las rutas de auth se mantienen bajo `/api/admin/auth` para ambos roles por compatibilidad.
+
+Cada login exitoso actualiza `usuario_admin.ultimo_acceso_en` y registra `auth.login` en la tabla `auditoria` (usuario, correo, rol, IP y navegador en `datos_json`; nunca contraseña ni hash). Los intentos fallidos no se escriben en `auditoria`: siguen en los logs del backend con la IP.
 
 ### Servicios (solo `DUENO`)
 
@@ -566,6 +569,14 @@ Respuesta de la agenda:
 - `servicios[].barberosIds` solo incluye barberos activos asignados a ese servicio; `barberos[].serviciosIds` solo incluye servicios activos asignados a ese barbero.
 - **Ampliado en Tajada 5:** `agendaPublicaActiva`, `antelacionMinimaMin`, `horizonteDias`, `granularidadMin` y `horario` (tramos activos de `horario_negocio` como `{diaSemana, horaInicio, horaFin}`, `diaSemana` ISO 1–7 y horas `HH:mm`; `[]` si el negocio no tiene horario). La landing usa estos datos para mostrar el horario real y el estado “Reservas en línea pausadas”.
 - Sin campos internos: no expone `id` del negocio, `activo`, `negocioId`, timestamps, correos de acceso, hashes ni parámetros internos no públicos (`retencionMin`, `ventanaCancelacionMin`, `maxCitasActivasTelefono`, `umbralNoShows`, `resenaCooldownDias`).
+
+### Agenda en vivo pública (sin autenticación, 25/12/2026)
+
+`GET /api/publico/b/{slug}/agenda-en-vivo` → 200 `{ fecha, horaActual, abierto, agendaPublicaActiva, barberos: [{ id, nombre, estado, disponibleAhora, ocupadoHasta, proximaCita, progreso }] }`; 404 si el slug no existe; siempre `Cache-Control: no-store` y límite de consultas por IP (120/min).
+
+- Reutiliza las citas de hoy `CONFIRMADA`/`EN_ATENCION` y los barberos activos (misma fuente que la pantalla TV), sin exponer nombres de clientes, teléfonos, servicios, notas, tokens ni IDs de citas.
+- `estado`: `LIBRE` (en horario y sin cita/bloqueo), `EN_ATENCION` (cita en `EN_ATENCION`), `OCUPADO` (cita `CONFIRMADA` cuyo rango cubre la hora actual), `BLOQUEADO` (bloqueo vigente) o `FUERA_DE_HORARIO` (negocio cerrado o barbero fuera de su jornada).
+- `ocupadoHasta` y `proximaCita` viajan como `YYYY-MM-DDTHH:mm` en hora local del negocio; `progreso` es 0–100 para la cita en curso; `abierto` indica si el negocio atiende en este momento.
 
 ### Reserva pública y gestión por token (Tajada 5, sin autenticación)
 

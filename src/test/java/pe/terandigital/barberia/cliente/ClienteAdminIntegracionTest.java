@@ -162,7 +162,9 @@ class ClienteAdminIntegracionTest extends BaseIntegracionTest {
                 "SELECT usuario_id FROM auditoria WHERE id = ?", Long.class, auditorias.get(0).getId()));
         assertTrue(auditorias.get(0).getDatosJson().contains("+51912345678"));
         assertFalse(auditorias.get(0).getDatosJson().toLowerCase().contains("contrasena"));
-        assertEquals(3, auditoriaRepository.findByNegocioIdOrderByCreadoEnAscIdAsc(e.negocio().getId()).size());
+        List<Auditoria> auditoriasNegocio = auditoriaRepository.findByNegocioIdOrderByCreadoEnAscIdAsc(e.negocio().getId());
+        assertEquals(4, auditoriasNegocio.size(), "3 altas de cliente + 1 login auditado");
+        assertTrue(auditoriasNegocio.stream().anyMatch((a) -> "auth.login".equals(a.getAccion())));
     }
 
     @Test

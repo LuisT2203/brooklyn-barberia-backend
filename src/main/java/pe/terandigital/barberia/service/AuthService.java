@@ -1,7 +1,9 @@
 package pe.terandigital.barberia.service;
 
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,6 +45,7 @@ public class AuthService {
     private final UsuarioRepository usuarioRepository;
     private final PasswordEncoder passwordEncoder;
     private final IntentosLoginService intentosLogin;
+    private final AuditoriaService auditoriaService;
     private final SecurityContextRepository securityContextRepository;
     private final SecurityContextHolderStrategy contextHolder = SecurityContextHolder.getContextHolderStrategy();
     private final SecurityContextLogoutHandler logoutHandler = new SecurityContextLogoutHandler();
@@ -58,11 +61,13 @@ public class AuthService {
             UsuarioRepository usuarioRepository,
             PasswordEncoder passwordEncoder,
             IntentosLoginService intentosLogin,
+            AuditoriaService auditoriaService,
             SecurityContextRepository securityContextRepository,
             Clock reloj) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
         this.intentosLogin = intentosLogin;
+        this.auditoriaService = auditoriaService;
         this.securityContextRepository = securityContextRepository;
         this.reloj = reloj;
         this.hashSenuelo = passwordEncoder.encode("senuelo-" + UUID.randomUUID());
@@ -99,6 +104,7 @@ public class AuthService {
 
         usuario.setUltimoAccesoEn(reloj.instant());
         usuarioRepository.save(usuario);
+        registrarAcceso(usuario, ip, request);
 
         UsuarioPrincipal principal = UsuarioPrincipal.desde(usuario);
         UsernamePasswordAuthenticationToken autenticacion = UsernamePasswordAuthenticationToken.authenticated(
@@ -125,6 +131,30 @@ public class AuthService {
      * contraseña coincide. Si hay 0 o más de un usuario con ese correo (duplicado entre negocios),
      * falla cerrado. Un usuario BARBERO solo entra si su barbero existe y está activo.
      */
+    /**
+     * Registra el inicio de sesión en auditoría (sin contraseñas ni hashes) para la lista de
+     * accesos recientes del dueño. Se ejecuta dentro de la transacción del login.
+     */
+    private void registrarAcceso(Usuario usuario, String ip, HttpServletRequest request) {
+        Map<String, Object> datos = new LinkedHashMap<>();
+        datos.put("correo", usuario.getCorreo());
+        datos.put("rol", usuario.getRol().name());
+        if (ip != null && !ip.isBlank()) {
+            datos.put("ip", ip);
+        }
+        String navegador = request.getHeader("User-Agent");
+        if (navegador != null && !navegador.isBlank()) {
+            datos.put("navegador", navegador.length() > 180 ? navegador.substring(0, 180) : navegador);
+        }
+        auditoriaService.registrar(
+                usuario.getNegocio().getId(),
+                usuario.getId(),
+                AccesoPanelService.ACCION_LOGIN,
+                "usuario",
+                usuario.getId(),
+                datos);
+    }
+
     private Usuario autenticar(String correo, String contrasena) {
         List<Usuario> candidatos = usuarioRepository.findByCorreoConNegocio(correo);
         if (candidatos.size() != 1) {

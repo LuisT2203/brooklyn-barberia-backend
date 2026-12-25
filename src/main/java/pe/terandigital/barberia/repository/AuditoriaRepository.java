@@ -11,4 +11,8 @@ public interface AuditoriaRepository extends JpaRepository<Auditoria, Long> {
             Long negocioId, String entidad, Long entidadId);
 
     List<Auditoria> findByNegocioIdOrderByCreadoEnAscIdAsc(Long negocioId);
+
+    /** �ltimos inicios de sesi�n (u otra acci�n puntual) del negocio, m�s recientes primero. */
+    List<Auditoria> findTop50ByNegocioIdAndAccionOrderByCreadoEnDescIdDesc(
+            Long negocioId, String accion);
 }
