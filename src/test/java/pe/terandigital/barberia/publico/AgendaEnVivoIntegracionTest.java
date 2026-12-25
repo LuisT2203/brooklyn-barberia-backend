@@ -116,5 +116,17 @@ class AgendaEnVivoIntegracionTest extends PublicoBaseIntegracionTest {
         assertEquals(false, ApiPruebaSoporte.jsonCrudo(bloqueado, "$.barberos[2].disponibleAhora"));
         assertEquals("LIBRE", ApiPruebaSoporte.json(bloqueado, "$.barberos[0].estado"));
         assertEquals("LIBRE", ApiPruebaSoporte.json(bloqueado, "$.barberos[1].estado"));
+
+        // Un bloqueo de todo el negocio (feriado) cierra el local aunque el horario siga vigente.
+        bloqueoRepository.save(new Bloqueo(
+                negocio, null, instanteLocal("2026-12-21T10:00"),
+                instanteLocal("2026-12-21T10:30"), "Feriado"));
+        MvcResult feriado = getPublico(URL);
+        assertEquals(200, ApiPruebaSoporte.estado(feriado), ApiPruebaSoporte.cuerpo(feriado));
+        assertEquals(false, ApiPruebaSoporte.jsonCrudo(feriado, "$.abierto"));
+        for (int i = 0; i < 3; i++) {
+            assertEquals("FUERA_DE_HORARIO",
+                    ApiPruebaSoporte.json(feriado, "$.barberos[" + i + "].estado"));
+        }
     }
 }

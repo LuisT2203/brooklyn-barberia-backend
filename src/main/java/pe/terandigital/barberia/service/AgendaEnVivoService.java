@@ -96,7 +96,14 @@ public class AgendaEnVivoService {
                 .map(h -> intervalo(hoy, h.getHoraInicio(), h.getHoraFin()))
                 .filter(i -> i != null)
                 .toList();
-        boolean abierto = negocioHoy.stream().anyMatch(i -> contiene(i, ahoraLocal));
+        List<Bloqueo> bloqueos = bloqueoRepository.findByNegocioIdConBarbero(negocioId);
+        // Un bloqueo sin barbero (p. ej. feriado) cierra el negocio completo en ese rango.
+        boolean bloqueoNegocioActivo = bloqueos.stream()
+                .anyMatch(b -> b.getBarbero() == null
+                        && !b.getInicio().isAfter(ahora)
+                        && b.getFin().isAfter(ahora));
+        boolean abierto = !bloqueoNegocioActivo
+                && negocioHoy.stream().anyMatch(i -> contiene(i, ahoraLocal));
 
         Map<Long, List<HorarioBarbero>> horariosPorBarbero = new HashMap<>();
         for (HorarioBarbero horario : horarioBarberoRepository
@@ -108,7 +115,6 @@ public class AgendaEnVivoService {
             }
         }
 
-        List<Bloqueo> bloqueos = bloqueoRepository.findByNegocioIdConBarbero(negocioId);
         Instant desde = TiempoNegocio.aUtc(hoy.atStartOfDay(), zona);
         Instant hasta = TiempoNegocio.aUtc(hoy.plusDays(1).atStartOfDay(), zona);
         List<Cita> citasHoy = citaRepository.delDia(negocioId, desde, hasta);
