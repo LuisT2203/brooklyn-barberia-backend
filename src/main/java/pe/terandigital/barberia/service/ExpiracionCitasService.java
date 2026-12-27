@@ -24,12 +24,17 @@ public class ExpiracionCitasService {
 
     private final CitaRepository citaRepository;
     private final AuditoriaService auditoriaService;
+    private final NotificacionService notificacionService;
     private final Clock reloj;
 
     public ExpiracionCitasService(
-            CitaRepository citaRepository, AuditoriaService auditoriaService, Clock reloj) {
+            CitaRepository citaRepository,
+            AuditoriaService auditoriaService,
+            NotificacionService notificacionService,
+            Clock reloj) {
         this.citaRepository = citaRepository;
         this.auditoriaService = auditoriaService;
+        this.notificacionService = notificacionService;
         this.reloj = reloj;
     }
 
@@ -64,6 +69,7 @@ public class ExpiracionCitasService {
                     : cita.getRetencionHasta().toString());
             auditoriaService.registrar(
                     cita.getNegocio().getId(), null, "cita.expirar", "cita", cita.getId(), datos);
+            notificacionService.cancelarPendientesDeCita(cita.getId(), ahora);
             total++;
         }
         return total;

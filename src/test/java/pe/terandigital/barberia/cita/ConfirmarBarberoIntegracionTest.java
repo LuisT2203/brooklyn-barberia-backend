@@ -265,7 +265,13 @@ class ConfirmarBarberoIntegracionTest extends BaseIntegracionTest {
         control.setRetencionHasta(reloj.instant().plusSeconds(15 * 60L));
         citaRepository.saveAndFlush(control);
 
-        // El barbero Leo confirma su propia reserva pública PENDIENTE.
+        // El barbero Leo confirma su propia reserva pública PENDIENTE (teléfono ya verificado;
+        // el bloqueo por teléfono sin verificar se prueba en la suite de WhatsApp).
+        Long clienteId = jdbcTemplate.queryForObject(
+                "SELECT cliente_id FROM cita WHERE id = ?", Long.class, citaId);
+        jdbcTemplate.update("UPDATE cliente SET telefono_verificado_en = ? WHERE id = ?",
+                LocalDateTime.of(2026, 12, 21, 15, 10, 0), clienteId);
+
         MvcResult confirmada = confirmarBarbero(b, citaId, b.sesionLeo());
         assertEquals(200, ApiPruebaSoporte.estado(confirmada), ApiPruebaSoporte.cuerpo(confirmada));
         assertEquals("CONFIRMADA", ApiPruebaSoporte.json(confirmada, "$.estado"));

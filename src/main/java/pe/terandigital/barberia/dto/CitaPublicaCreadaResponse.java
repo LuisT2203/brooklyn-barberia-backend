@@ -15,6 +15,8 @@ import pe.terandigital.barberia.model.Cita;
  * y los datos justos de la cita. No expone IDs internos de la cita, del cliente ni de la BD.
  * {@code tarjetaToken} solo se incluye cuando el cliente fue creado en esta misma solicitud
  * (para el botón "Ver mi tarjeta"); si el cliente ya existía, el campo no viaja.
+ * {@code requiereVerificacionTelefono} es true cuando WhatsApp está habilitado con verificación,
+ * el cliente aún no verificó su teléfono y se le acaba de enviar un código OTP.
  */
 public record CitaPublicaCreadaResponse(
         String gestionToken,
@@ -28,13 +30,19 @@ public record CitaPublicaCreadaResponse(
         int duracionMin,
         String clienteNombre,
         NegocioPublicoDto negocio,
-        @JsonInclude(JsonInclude.Include.NON_NULL) String tarjetaToken) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) String tarjetaToken,
+        boolean requiereVerificacionTelefono) {
 
     public static CitaPublicaCreadaResponse desde(Cita cita, ZoneId zona) {
-        return desde(cita, zona, null);
+        return desde(cita, zona, null, false);
     }
 
     public static CitaPublicaCreadaResponse desde(Cita cita, ZoneId zona, String tarjetaToken) {
+        return desde(cita, zona, tarjetaToken, false);
+    }
+
+    public static CitaPublicaCreadaResponse desde(
+            Cita cita, ZoneId zona, String tarjetaToken, boolean requiereVerificacionTelefono) {
         return new CitaPublicaCreadaResponse(
                 cita.getGestionToken(),
                 cita.getEstado().name(),
@@ -51,6 +59,7 @@ public record CitaPublicaCreadaResponse(
                         cita.getNegocio().getNombre(),
                         cita.getNegocio().getDireccion(),
                         cita.getNegocio().getTelefono()),
-                tarjetaToken);
+                tarjetaToken,
+                requiereVerificacionTelefono);
     }
 }

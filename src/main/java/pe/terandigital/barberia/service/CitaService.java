@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import pe.terandigital.barberia.model.Bloqueo;
 import pe.terandigital.barberia.repository.BloqueoRepository;
+import pe.terandigital.barberia.config.WhatsAppProperties;
 import pe.terandigital.barberia.model.HorarioBarbero;
 import pe.terandigital.barberia.repository.HorarioBarberoRepository;
 import pe.terandigital.barberia.model.HorarioNegocio;
@@ -29,6 +30,7 @@ import pe.terandigital.barberia.model.Barbero;
 import pe.terandigital.barberia.repository.BarberoRepository;
 import pe.terandigital.barberia.model.Cliente;
 import pe.terandigital.barberia.repository.ClienteRepository;
+import pe.terandigital.barberia.exception.ConflictoConCodigoException;
 import pe.terandigital.barberia.exception.ConflictoException;
 import pe.terandigital.barberia.exception.RecursoNoEncontradoException;
 import pe.terandigital.barberia.exception.SolicitudInvalidaException;
@@ -115,6 +117,8 @@ public class CitaService {
     private final AuditoriaService auditoriaService;
     private final UsuarioActualService usuarioActual;
     private final SelloService selloService;
+    private final WhatsAppProperties whatsappProperties;
+    private final NotificacionService notificacionService;
     private final Clock reloj;
 
     public CitaService(
@@ -128,6 +132,8 @@ public class CitaService {
             AuditoriaService auditoriaService,
             UsuarioActualService usuarioActual,
             SelloService selloService,
+            WhatsAppProperties whatsappProperties,
+            NotificacionService notificacionService,
             Clock reloj) {
         this.citaRepository = citaRepository;
         this.clienteRepository = clienteRepository;
@@ -139,6 +145,8 @@ public class CitaService {
         this.auditoriaService = auditoriaService;
         this.usuarioActual = usuarioActual;
         this.selloService = selloService;
+        this.whatsappProperties = whatsappProperties;
+        this.notificacionService = notificacionService;
         this.reloj = reloj;
     }
 
@@ -329,6 +337,7 @@ public class CitaService {
         datos.put("forzarCruce", solicitud.fuerzaCruce());
         auditoriaService.registrar(
                 negocioId, usuario.getId(), "cita.reprogramar", "cita", guardada.getId(), datos);
+        notificacionService.reprogramarRecordatorios(guardada, ahora);
 
         return CitaDto.desde(guardada, zona, true);
     }
@@ -427,6 +436,14 @@ public class CitaService {
         switch (accion) {
             case CONFIRMAR -> {
                 requerirEstado(estadoAnterior, Set.of(EstadoCita.PENDIENTE), accion);
+                if (whatsappProperties.verificacionActiva()
+                        && cita.getOrigen() == OrigenCita.PUBLICA
+                        && cita.getCliente().getTelefonoVerificadoEn() == null
+                        && !cita.getCliente().estaOptOutMensajes()) {
+                    throw new ConflictoConCodigoException(
+                            "TELEFONO_NO_VERIFICADO",
+                            "El cliente debe verificar su teléfono por WhatsApp antes de confirmar la cita.");
+                }
                 cita.setEstado(EstadoCita.CONFIRMADA);
             }
             case AVISO_NO_LLEGA -> {
@@ -483,6 +500,17 @@ public class CitaService {
         }
         auditoriaService.registrar(
                 negocio.getId(), usuario.getId(), accion.auditoria, "cita", guardada.getId(), datos);
+
+        if (accion == AccionCita.CONFIRMAR) {
+            notificacionService.programarAlConfirmar(guardada, ahora);
+        } else if (accion == AccionCita.VOLVER_A_ESPERA) {
+            notificacionService.reprogramarRecordatorios(guardada, ahora);
+        } else if (accion == AccionCita.ATENDER
+                || accion == AccionCita.FINALIZAR
+                || accion == AccionCita.NO_ASISTIO
+                || accion == AccionCita.CANCELAR) {
+            notificacionService.cancelarPendientesDeCita(guardada.getId(), ahora);
+        }
 
         if (accion == AccionCita.FINALIZAR) {
             // Mismo transacción que el paso a COMPLETADA: SELLO_CITA (+1) con actor = quien

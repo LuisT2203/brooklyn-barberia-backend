@@ -194,6 +194,11 @@ class ExpiracionCitasIntegracionTest extends PublicoBaseIntegracionTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.horas", not(hasItem("12:00"))));
 
+        // El dueño confirma desde el panel cuando el cliente ya verificó su teléfono
+        // (el bloqueo y la verificación OTP se prueban en la suite de WhatsApp).
+        jdbcTemplate.update("UPDATE cliente SET telefono_verificado_en = ? WHERE id = ?",
+                LocalDateTime.of(2026, 12, 21, 15, 10, 0), clienteId);
+
         // El dueño confirma desde el panel (acción ya existente).
         mockMvc.perform(ApiPruebaSoporte.conCsrf(
                         org.springframework.test.web.servlet.request.MockMvcRequestBuilders

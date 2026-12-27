@@ -16,6 +16,8 @@ import pe.terandigital.barberia.model.OrigenCita;
  * Cita tal como la exponen la agenda del dueño y la del barbero. Las fechas y horas van en hora
  * local del negocio sin offset (p. ej. "2026-12-21T16:00"); {@code cliente.telefono} solo se
  * incluye en las respuestas del dueño (en la agenda del barbero se omite).
+ * {@code telefonoVerificado} indica si el cliente ya verificó su teléfono por WhatsApp (las
+ * citas manuales no lo exigen para confirmar).
  */
 public record CitaDto(
         Long id,
@@ -37,7 +39,8 @@ public record CitaDto(
         @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm") LocalDateTime canceladaEn,
         String motivoCancelacion,
         @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm") LocalDateTime retencionHasta,
-        @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm") LocalDateTime creadoEn) {
+        @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm") LocalDateTime creadoEn,
+        boolean telefonoVerificado) {
 
     /** Datos mínimos del cliente dentro de una cita; el teléfono solo viaja al dueño. */
     public record ClienteCitaDto(
@@ -70,7 +73,8 @@ public record CitaDto(
                 aLocal(cita.getCanceladaEn(), zona),
                 cita.getMotivoCancelacion(),
                 aLocal(cita.getRetencionHasta(), zona),
-                aLocal(cita.getCreadoEn(), zona));
+                aLocal(cita.getCreadoEn(), zona),
+                cita.getCliente().getTelefonoVerificadoEn() != null);
     }
 
     private static LocalDateTime aLocal(java.time.Instant instante, ZoneId zona) {

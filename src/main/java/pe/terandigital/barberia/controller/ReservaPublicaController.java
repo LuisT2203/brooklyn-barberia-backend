@@ -23,6 +23,7 @@ import pe.terandigital.barberia.dto.CitaPublicaDetalleResponse;
 import pe.terandigital.barberia.dto.CrearReservaPublicaRequest;
 import pe.terandigital.barberia.dto.DisponibilidadPublicaResponse;
 import pe.terandigital.barberia.dto.ReprogramarPublicoRequest;
+import pe.terandigital.barberia.dto.VerificarTelefonoRequest;
 import pe.terandigital.barberia.service.ReservaPublicaService;
 import pe.terandigital.barberia.util.CalendarioIcs;
 /**
@@ -88,6 +89,21 @@ public class ReservaPublicaController {
             @RequestBody(required = false) CancelarPublicoRequest solicitud,
             HttpServletRequest request) {
         return reservaPublicaService.cancelarPublica(token, solicitud, request.getRemoteAddr());
+    }
+
+    @PostMapping("/citas/{token}/verificar-telefono")
+    public CitaPublicaDetalleResponse verificarTelefono(
+            @PathVariable String token,
+            @RequestBody(required = false) VerificarTelefonoRequest solicitud,
+            HttpServletRequest request) {
+        return reservaPublicaService.verificarTelefonoPublico(token, solicitud, request.getRemoteAddr());
+    }
+
+    @PostMapping("/citas/{token}/reenviar-codigo")
+    public CitaPublicaDetalleResponse reenviarCodigo(
+            @PathVariable String token,
+            HttpServletRequest request) {
+        return reservaPublicaService.reenviarCodigoPublico(token, request.getRemoteAddr());
     }
 
     @GetMapping(value = "/citas/{token}/calendario.ics", produces = "text/calendar; charset=utf-8")

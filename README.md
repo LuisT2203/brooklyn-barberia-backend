@@ -2,6 +2,8 @@
 
 API REST de **Brooklyn Barbería 2.0** construida con **Spring Boot 4.2.1**, Java 21, MySQL 8, Flyway y Spring Security basado en sesión (sin JWT).
 
+> **WhatsApp Fases 1–3 (26/12/2026):** migración `V10` (`cliente.telefono_verificado_en`, `cliente.opt_out_mensajes_en`, `codigo_whatsapp`, `notificacion`, `evento_whatsapp`); verificación de teléfono por OTP de WhatsApp con bloqueo de confirmación de reservas públicas sin verificar; outbox de aviso de confirmación y recordatorios 24 h/2 h con despacho programado; y webhook público firmado de YCloud (`POST /api/publico/whatsapp/webhook`) para estados de entrega y opt-out (`BAJA`/`STOP`/`NO MÁS`). El módulo queda **apagado por defecto** (`WHATSAPP_ENABLED=false`); detalle completo en «WhatsApp (Fases 1–3)».
+>
 > **Modo TV ligero (24/12/2026):** migración `V9` (`pantalla.modo_ligero BOOLEAN NOT NULL DEFAULT FALSE`); `PUT /api/admin/pantalla` acepta `modoLigero` opcional (si se omite conserva el valor), `GET /api/admin/pantalla` y `GET /api/publico/tv/{token}` devuelven `modoLigero`, y la auditoría `pantalla.configurar` lo registra. La TV lo aplica en el siguiente sondeo.
 >
 > **Vinculación de TV por código (23/12/2026):** migración `V8` (`pantalla.vinculacion_*`); la TV sin enlace pide un código de 6 dígitos + token de solicitud, el dueño aprueba con el código desde `/admin/pantallas` (o el QR que abre `?vincular=CODIGO`) y el token de la solicitud pasa a ser el token del enlace; el código vence a los 10 minutos, se guarda solo SHA-256, una solicitud nueva invalida la anterior y rotar el enlace limpia la vinculación. Detalle en “Bloque de cierre de demo → B. Migración V7, V8 y pantalla TV”.
@@ -90,7 +92,7 @@ Las credenciales demo **no se publican en este README**. Las crea el seed local 
 - **Datos demo históricos para estadísticas (opcional, fuera de Flyway):** `backend/scripts/estadisticas-demo-2026-12.sql` agrega 8 clientes demo (`+51900000008`…`+51900000015`), 101 citas históricas entre el 03/11/2026 y el 22/12/2026 (completadas, canceladas, no-shows y expiradas, con precios snapshot reales), `SELLO_CITA` coherentes, 9 visitas sin cita y 2 canjes. Es idempotente (`INSERT IGNORE` con ids seguros: clientes 31–38, citas 101+), no toca las 8 citas del seed diario ni la pantalla/fidelidad y se aplica manualmente (no lo ejecuta Flyway). Se usó para mostrar `/admin/estadisticas` con datos ricos en la demo; para volver al seed limpio hay que borrar también `evento_sello` y `cliente` y rearrancar con el seed.
 - Todas las contraseñas se guardan con **BCrypt (fuerza 12)**. El seed está controlado por `app.seed-demo` (desactivado en `prod` y `test` por defecto). En producción solo debe ejecutarse de forma puntual con `APP_SEED_DEMO=true` y volver a `false` después.
 
-## Esquema (Flyway V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9)
+## Esquema (Flyway V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10)
 
 - **`V1__crear_negocio_y_usuario_admin.sql`**: crea `negocio` y `usuario_admin` (se conserva intacta como historial Flyway).
 - **`V2__crear_servicios_barberos_y_usuario.sql`**: `barbero`, `servicio`, `servicio_barbero`; renombra `usuario_admin` → `usuario` y agrega `barbero_id` único (FK `RESTRICT`).
@@ -110,6 +112,7 @@ Las credenciales demo **no se publican en este README**. Las crea el seed local 
 
 - **`V8__vinculacion_tv.sql`**: agrega a `pantalla` `vinculacion_solicitud_hash` CHAR(64) `ascii_bin` NULL `UNIQUE` (`uk_pantalla_vinculacion_solicitud`), `vinculacion_codigo_hash` CHAR(64) `ascii_bin` NULL `UNIQUE` (`uk_pantalla_vinculacion_codigo`), `vinculacion_expira_en` DATETIME(6) NULL y `vinculacion_aprobada_en` DATETIME(6) NULL. No crea tablas ni inserta filas.
 - **`V9__modo_tv_ligero.sql`**: agrega `pantalla.modo_ligero` BOOLEAN NOT NULL DEFAULT FALSE. No crea tablas ni inserta filas; las pantallas existentes quedan en modo normal hasta que el dueño active el modo ligero.
+- **`V10__whatsapp_notificaciones_y_verificacion.sql`**: agrega `cliente.telefono_verificado_en DATETIME(6) NULL` y `cliente.opt_out_mensajes_en DATETIME(6) NULL`; crea `codigo_whatsapp` (OTP por teléfono/propósito con `codigo_hash` HMAC-SHA256, vencimiento, intentos, `consumido_en`, `ultimo_envio_en` e índice `negocio_id, telefono_e164, proposito, creado_en`), `notificacion` (outbox con `idempotency_key` UNIQUE, `datos_json` TEXT, `proveedor_message_id`, `wamid`, `error`, `intentos`, `programado_para`, índices por `(estado, programado_para)`, `cita_id`, `cliente_id`, `proveedor_message_id`) y `evento_whatsapp` (`evento_id` VARCHAR(100) UNIQUE para idempotencia del webhook). Sin CHECK sobre `tipo`/`estado`/`proposito` para permitir nuevos valores; las reglas viven en el backend. `Hibernate ddl-auto=validate` pasa con las entidades `CodigoWhatsApp`, `Notificacion` y `EventoWhatsApp`.
 
 Regla de datos de usuarios: `rol = BARBERO` exige `barbero_id` del mismo negocio y único; `rol = DUENO` lleva `barbero_id` null. Un usuario `BARBERO` solo inicia sesión si `usuario.activo = true` **y** `barbero.activo = true`; si se desactiva cualquiera de los dos, la sesión viva deja de servir (401 en endpoints protegidos y `/me`).
 
@@ -921,9 +924,134 @@ Para probar el 429, repite 5 veces un login con contraseña incorrecta desde la 
 - Límites de uso siguen en memoria de un solo nodo; sin Turnstile.
 - Base dev al cerrar el bloque V7 (histórico): V7 aplicada; seed limpio con 7 clientes (tokens/códigos), 8 citas de hoy (2 `COMPLETADA`, 5 `CONFIRMADA`, 1 `EN_ATENCION`, 1 con aviso), 0 auditorías, 0 bloqueos, 1 `tarjeta_fidelidad`, 2 `SELLO_CITA` de sistema, 0 filas `pantalla`, `negocio.url_resena = NULL`. Después se aplicó `V8` sobre dev y se probó la vinculación real (TV vinculada 1, enlace en uso) con datos demo temporales; no se tocó producción desde el deploy inicial.
 
+## WhatsApp (Fases 1–3): verificación, avisos, recordatorios y webhook
+
+Esta sección documenta el módulo de WhatsApp (YCloud) implementado en el backend. Todo el módulo está **apagado por defecto** con `WHATSAPP_ENABLED=false`: sin el interruptor maestro no se piden OTP, no se encolan notificaciones, no se despacha nada y el webhook responde **404**.
+
+### Feature flags y variables de entorno
+
+| Property | Variable de entorno | Default | Uso |
+|---|---|---|---|
+| `app.whatsapp.habilitado` | `WHATSAPP_ENABLED` | `false` | Interruptor maestro. En `false` el sistema se comporta igual que antes de WhatsApp. |
+| `app.whatsapp.verificacion-habilitada` | `WHATSAPP_VERIFICACION_ENABLED` | `true` | Sub-interruptor de verificación de teléfono (solo aplica con el maestro encendido). |
+| `app.whatsapp.proveedor` | `WHATSAPP_PROVIDER` | `ycloud` | `ycloud` en producción; `fake` en pruebas/local sin red (implementación falsa solo en `src/test`). |
+| `app.whatsapp.api-key` | `YCLOUD_API_KEY` | vacío | API key de YCloud; viaja solo en el header `X-API-Key`. Obligatoria si el maestro está encendido. |
+| `app.whatsapp.from-phone` | `YCLOUD_FROM_PHONE` | vacío | Número emisor E.164 del negocio (p. ej. `+51912559429`), **no** un phone number ID. Obligatorio si el maestro está encendido. |
+| `app.whatsapp.base-url` | `YCLOUD_BASE_URL` | `https://api.ycloud.com/v2` | URL base de la API de YCloud (se le quitan barras finales). |
+| `app.whatsapp.webhook-secret` | `YCLOUD_WEBHOOK_SECRET` | vacío | Secreto compartido para firmar/validar el webhook. Obligatorio si el maestro está encendido. |
+| `app.whatsapp.otp-pepper` | `WHATSAPP_OTP_PEPPER` | vacío | Pepper del HMAC-SHA256 de los códigos OTP. Obligatorio si el maestro está encendido. |
+| `app.whatsapp.idioma` | — | `es_PE` | Código de idioma enviado a YCloud (`template.language.code`). |
+| `app.whatsapp.plantilla-verificacion` | — | `verificacion_telefono` | Plantilla Authentication (Copy code) del OTP: el código va en body y en botón. |
+| `app.whatsapp.plantilla-confirmacion` | — | `confirmacion_cita` | Plantilla Utility del aviso de confirmación. |
+| `app.whatsapp.plantilla-recordatorio-24h` | — | `recordatorio_cita_24h` | Plantilla Utility del recordatorio 24 h antes. |
+| `app.whatsapp.plantilla-recordatorio-2h` | — | `recordatorio_cita_2h` | Plantilla Utility del recordatorio 2 h antes. |
+| `app.whatsapp.boton-url-habilitado` | `WHATSAPP_BOTON_URL_HABILITADO` | `true` | Controla el botón URL de las plantillas Utility (con `gestionToken`). No aplica al botón Copy code del OTP Authentication, que siempre se envía con el código. |
+| `app.whatsapp.despacho-intervalo-ms` | — | `30000` | Frecuencia del scheduler de despacho (fuera del perfil `test`). |
+| `app.whatsapp.despacho-inicial-ms` | — | `60000` | Retardo inicial del scheduler de despacho. |
+
+- Las credenciales viven **solo** en variables de entorno/propiedades; no hay valores reales en el repositorio. En `application-test.properties` hay valores ficticios y `proveedor=fake`.
+- Con `habilitado=true`, si faltan `YCLOUD_API_KEY`, `YCLOUD_FROM_PHONE`, `WHATSAPP_OTP_PEPPER` o `YCLOUD_WEBHOOK_SECRET` (o el remitente no tiene formato E.164) el arranque falla rápido con un mensaje que lista lo faltante. Con `habilitado=false` no valida y arranca aunque falten todas.
+- El webhook además es **fail-closed**: si el secreto estuviera vacío, la verificación de firma devuelve `false` y responde 401.
+
+### Plantillas YCloud esperadas
+
+| Plantilla | Categoría | Endpoint YCloud | Variables de body (en orden) | Botón |
+|---|---|---|---|---|
+| `verificacion_telefono` | Authentication (Copy code) | `POST {base}/whatsapp/messages/sendDirectly` (síncrono) | `[codigo]` (6 dígitos) | Sí (Copy code): `{ "type": "button", "sub_type": "url", "index": 0, "parameters": [{ "type": "text", "text": "<codigo>" }] }` con el mismo código del body |
+| `confirmacion_cita` | Utility | `POST {base}/whatsapp/messages` (cola) | `[nombreCliente, nombreNegocio, nombreServicio, fechaHoraLocal, nombreBarbero]` | Sí (URL), `https://<dominio>/b/<slug>/cita/{{1}}`; se envía `gestionToken` como parámetro |
+| `recordatorio_cita_24h` | Utility | `POST {base}/whatsapp/messages` | igual orden que `confirmacion_cita` | igual (URL con `gestionToken`) |
+| `recordatorio_cita_2h` | Utility | `POST {base}/whatsapp/messages` | igual orden que `confirmacion_cita` | igual (URL con `gestionToken`) |
+
+- `fechaHoraLocal` se formatea en la zona horaria del negocio (por defecto `America/Lima`) con el patrón **`dd/MM/yyyy HH:mm`** (p. ej. `23/12/2026 12:00`), de forma determinista.
+- El payload de YCloud arma `from`, `to`, `type: "template"`, `externalId` opcional y `template: { name, language: { code }, components: [body, button?] }`. El componente `button` siempre es `{ "type": "button", "sub_type": "url", "index": 0, "parameters": [{ "type": "text", "text": "<valor>" }] }`.
+  - **Authentication / OTP (`sendDirectly`, `directo=true`):** el botón es el **Copy code** de la plantilla y es parte de su contrato; se envía **siempre** que haya parámetro de botón, con el **mismo `[codigo]`** que el body, aunque `app.whatsapp.boton-url-habilitado=false`.
+  - **Utility (`/whatsapp/messages`, `directo=false`):** el botón es un botón URL con sufijo dinámico (`gestionToken`); recién se agrega si `app.whatsapp.boton-url-habilitado=true` y hay sufijo. Si el flag está en `false`, las Utility se envían solo con el componente `body`.
+- Los avisos de reprogramación/cancelación **no se envían** todavía: quedan pendientes de plantillas aprobadas (`cita_reprogramada`/`cita_cancelada`); reprogramar/cancelar sí cancela los pendientes y reprograma recordatorios.
+
+### Verificación de teléfono (OTP, Fase 2)
+
+- `POST /api/publico/b/{slug}/citas` (reserva pública): si WhatsApp y la verificación están activos y el cliente no tiene `telefono_verificado_en`, genera un OTP de 6 dígitos (`SecureRandom`), guarda solo HMAC-SHA256 hex con `WHATSAPP_OTP_PEPPER`, envía `verificacion_telefono` (Authentication Copy code) por `sendDirectly` con el **mismo código en el body y en el parámetro del botón** (`components: [body [codigo], button [codigo]]`) y responde **201** con `requiereVerificacionTelefono: true`. Si el cliente ya está verificado o el módulo/sub-interruptor está apagado → `false`, sin OTP. El envío al proveedor ocurre después del commit de la reserva (`afterCommit` + transacción `REQUIRES_NEW`) y un fallo de YCloud **no rompe la reserva**: el código queda creado, se audita `telefono.codigo_fallido` y el reenvío inmediato funciona.
+- Reglas OTP: vence a los **10 minutos**; máximo **5 intentos** por código (al agotarlos se invalida); **un solo código activo** por teléfono y propósito (emitir invalida los anteriores); cooldown de **60 s** para reenvío; máximo **3 emisiones por teléfono en una hora** (incluye la emisión inicial; la cuarta → 429); comparación en tiempo constante; nunca se guarda ni loguea el código en claro ni el hash.
+- `POST /api/publico/citas/{gestionToken}/verificar-telefono` body `{"codigo":"123456"}` → **200** `CitaPublicaDetalleResponse` con el estado de la cita y el teléfono ya verificado (`telefonoVerificado: true`); **400** genérico `{ "mensaje": "Código inválido o vencido. Solicita un nuevo código." }` para formato inválido/incorrecto/vencido/consumido/agotado; **404** `"Enlace no válido"`; **409** `VERIFICACION_NO_HABILITADA` si el módulo o sub-interruptor está apagado; **429** con `Retry-After` y `DEMASIADAS_SOLICITUDES` por límites.
+- `POST /api/publico/citas/{gestionToken}/reenviar-codigo` (sin body): **200** `CitaPublicaDetalleResponse`; solo citas `PENDIENTE`; si el teléfono ya está verificado responde **200** idempotente sin crear ni enviar código; cita no `PENDIENTE` → **409** `ESTADO_NO_PERMITIDO`; apagado → **409** `VERIFICACION_NO_HABILITADA`; `404` token inválido; **429** cooldown/límites.
+- `GET /api/publico/citas/{gestionToken}` (y respuestas de reprogramar/cancelar/verificar/reenviar) devuelve `telefonoVerificado: boolean` y `requiereVerificacionTelefono: boolean` (`true` si habilitado + verificación activa + teléfono no verificado + cita `PENDIENTE`).
+- Confirmación de citas: al confirmar (dueño o barbero) una cita `origen=PUBLICA` con `telefonoVerificadoEn == null` y verificación activa → **409** `TELEFONO_NO_VERIFICADO` (`"El cliente debe verificar su teléfono por WhatsApp antes de confirmar la cita."`). Las citas manuales (`ADMIN`) y los teléfonos verificados siguen normal; con el maestro/sub-interruptor apagado no bloquea.
+- `CitaDto` del panel incluye `telefonoVerificado: boolean` (también en la agenda del barbero, sin exponer el teléfono).
+- Límites antiabuso OTP en memoria (además de los existentes, sin modificarlos): `app.publico.limite-verificacion-ip=10` (cada 10 min), `limite-verificacion-telefono=20` (por hora), `limite-reenvio-ip=10` (por hora) y `limite-reenvio-telefono=3` (por hora, se consume solo en reenvíos que pasaron cooldown/tope). IP = `request.getRemoteAddr()` (nunca `X-Forwarded-For`).
+- Auditoría OTP: `telefono.codigo_enviado`, `telefono.codigo_fallido` y `telefono.verificado` (entidad `cliente`, usuario NULL, sin código/hash/teléfono).
+
+### Notificaciones y recordatorios (outbox, Fase 3)
+
+- **Solo citas `origen=PUBLICA`** generan avisos; las citas manuales no generan notificaciones en este corte.
+- Al **confirmar** una cita pública (dueño o barbero), si WhatsApp está habilitado y el cliente no tiene `opt_out_mensajes_en`, se encolan en la misma transacción:
+  - `CONFIRMACION`: `programado_para = ahora`, plantilla `confirmacion_cita`, clave `CONFIRMACION:{citaId}`.
+  - `RECORDATORIO_24H`: `programado_para = inicio - 24 h`, solo si sigue siendo futuro, clave `RECORDATORIO_24H:{citaId}:{inicioEpoch}`.
+  - `RECORDATORIO_2H`: `programado_para = inicio - 2 h`, solo si sigue siendo futuro, clave `RECORDATORIO_2H:{citaId}:{inicioEpoch}`.
+- `datos_json` congela las variables al programar con la forma `{"parametrosCuerpo":[...],"parametroBotonUrl":"<gestionToken>"}`; `parametrosCuerpo` siempre en el orden `[nombreCliente, nombreNegocio, nombreServicio, fechaHoraLocal, nombreBarbero]`. No guarda códigos OTP ni secretos.
+- **Idempotencia:** si ya existe una fila con la misma `idempotency_key`: si está `CANCELADA` se **reactiva** (reutiliza la fila con nuevo `programado_para`, datos, `PENDIENTE`, `intentos=0`, limpia error/ids de proveedor); si está `PENDIENTE`/`ENVIANDO`/`ENVIADA` o posterior no se duplica ni modifica.
+- **Hooks de ciclo de vida:**
+  - Reprogramar (panel `CitaService.reprogramar` o público `ReservaPublicaService.reprogramarPublica`): cancela las notificaciones `PENDIENTE` de la cita y, si sigue `CONFIRMADA`, vuelve a programar los recordatorios para el nuevo `inicio` (misma regla de futuro; reprogramar a la misma hora reutiliza claves y no duplica filas).
+  - Cancelar (panel/público), atender (`EN_ATENCION`), marcar `NO_ASISTIO`, finalizar (`COMPLETADA`) y expirar (`ExpiracionCitasService`): cancelan las notificaciones `PENDIENTE` de la cita. Volver a espera (`CONFIRMADA`) reprograma recordatorios futuros.
+  - Con `opt_out_mensajes_en != null` no se encolan nuevas notificaciones.
+- **Estados:** `PENDIENTE`, `ENVIANDO`, `ENVIADA`, `ENTREGADA`, `LEIDA`, `FALLIDA`, `CANCELADA`. `tipo`: `CONFIRMACION`, `RECORDATORIO_24H`, `RECORDATORIO_2H` (se reservan `AVISO_REPROGRAMACION` y `AVISO_CANCELACION`). `proveedor` guarda el proveedor configurado en mayúsculas (`YCLOUD` en producción, `FAKE` en tests).
+- **Despacho (`NotificacionScheduler` / `NotificacionService.despacharPendientes()`):**
+  - `@Scheduled` con `fixedDelay` de `app.whatsapp.despacho-intervalo-ms` (30 s) y retardo inicial `app.whatsapp.despacho-inicial-ms` (60 s). La clase lleva `@Profile("!test")` (igual que `ExpiracionCitasScheduler`): en tests se llama directamente a `NotificacionService.despacharPendientes()`.
+  - Toma lotes de hasta **20** `PENDIENTE` con `programado_para <= ahora` ordenadas por `programado_para`/`id`, las pasa a `ENVIANDO` en transacción corta con bloqueo pesimista, y llama al proveedor **fuera** de la transacción (`POST /whatsapp/messages`, cola).
+  - Antes de enviar revalida: si el maestro está apagado, el cliente está en opt-out, o la notificación tiene cita y la cita ya no está `CONFIRMADA` o su `inicio` ya no es futuro → pasa a `CANCELADA` sin llamar al proveedor.
+  - Éxito: `ENVIADA`, `proveedor_message_id`, `wamid` (si viene), `enviado_en`, `error = NULL`; auditoría `whatsapp.enviada`. No reenvía si se despacha de nuevo.
+  - Fallo del proveedor: incrementa `intentos`; con 1.er fallo vuelve a `PENDIENTE` con backoff de **5 minutos**, con el 2.º de **15 minutos**; al **3.er** fallo queda `FALLIDA`. Guarda `error` truncado a **500** caracteres (sin payload sensible); auditoría `whatsapp.notificacion_fallida` en cada intento fallido.
+- **Opt-out:** al recibir un entrante con texto normalizado `BAJA`, `STOP` o `NO MAS`/`NO MÁS` (trim, mayúsculas, sin acentos) se marca `cliente.opt_out_mensajes_en = ahora` en todos los clientes con ese teléfono (si aún era null), se cancelan sus notificaciones `PENDIENTE` y se audita `whatsapp.opt_out` (sin guardar el texto del mensaje ni el teléfono). El despacho también cancela sin enviar si el opt-out llegó después de encolar.
+- **Auditoría:** `whatsapp.notificacion_creada`, `whatsapp.enviada`, `whatsapp.notificacion_fallida`, `whatsapp.estado`, `whatsapp.opt_out`; las de notificación usan entidad `notificacion` (id de la fila) y `usuario_id NULL`; nunca guardan tokens (`gestionToken`), teléfonos, textos entrantes ni secretos.
+
+### Webhook YCloud (`POST /api/publico/whatsapp/webhook`)
+
+- **URL pública de producción:** `https://brooklyn.terandigital.com/api/publico/whatsapp/webhook`.
+- Queda bajo `/api/publico/**` (`permitAll`, sin CSRF) y **no consume** `LimitesPublicos`/`LimiteUsoService` (excluido de los límites por IP/teléfono) para soportar ráfagas de YCloud sin 429.
+- **Eventos requeridos en YCloud:** `whatsapp.message.updated` y `whatsapp.inbound_message.received`.
+- **Firma obligatoria** (docs YCloud “Implement a webhook receiver”): header `YCloud-Signature: t=<epoch_segundos>,s=<hex>` (puede traer varios `s` separados por coma; se acepta si alguno coincide; hex en mayúsculas/minúsculas). Se calcula `HMAC-SHA256(secret = YCLOUD_WEBHOOK_SECRET, mensaje = bytes ASCII de "t" + "." + bytes exactos del body crudo)` y se compara en hexadecimal en tiempo constante (`MessageDigest.isEqual`). Tolerancia de reloj **±300 s**; header ausente/malformado, firma inválida, body alterado o fuera de tolerancia → **401** sin procesar ni persistir. La firma se valida **antes** de parsear el JSON; el controller recibe `byte[]` crudo y nunca re-serializa el body.
+- **Respuestas HTTP:**
+
+| Caso | Status |
+|---|---|
+| `WHATSAPP_ENABLED=false` (feature deshabilitada) | **404** |
+| Body mayor a **256 KB** (256 × 1024 bytes) | **413** |
+| Firma ausente/inválida/malformada o timestamp fuera de ±300 s | **401** |
+| JSON inválido, raíz no objeto, o falta `id`/`type` (texto no vacío; `id` ≤ 100, `type` ≤ 80) | **400** |
+| Evento aceptado, duplicado, desconocido o `whatsappMessage.id` desconocido | **204** |
+| Error de persistencia (o fallo al procesar la transacción) | **503** (YCloud reintenta) |
+
+- **Envelope:** `{ "id": "evt_...", "type": "whatsapp.message.updated", "apiVersion": "...", "createTime": "...", ...payload }`. `id` es el id único del evento para idempotencia.
+- **Idempotencia:** en la misma transacción se verifica/inserta `evento_whatsapp(evento_id UNIQUE, tipo, recibido_en)`. Un `evento_id` repetido responde **204** sin reprocesar (aunque cambie el payload); si el procesamiento falla se hace rollback también del evento para permitir el reintento.
+- **`whatsapp.message.updated`:** `whatsappMessage { id, wamid, status, errorCode, errorMessage }`. Busca la notificación por `proveedor_message_id = whatsappMessage.id` y, si no, por `wamid`. Guarda `wamid` si llega. Mapeo y orden:
+  - `accepted`: no cambia el estado.
+  - `sent` → `ENVIADA`; `delivered` → `ENTREGADA`; `read` → `LEIDA`; `failed` → `FALLIDA` con `error` = `errorCode: errorMessage` truncado a 500 (o `FALLO_WHATSAPP` si faltan).
+  - `CANCELADA` no cambia; `LEIDA` es final; no baja de `ENTREGADA`/`LEIDA` a `ENVIADA`; `FALLIDA` puede pasar a `ENTREGADA`/`LEIDA` si un webhook posterior lo confirma (no vuelve a `ENVIADA`); `failed` no degrada una `ENTREGADA`.
+  - Solo audita `whatsapp.estado` cuando el estado cambia (datos: `notificacionId`, `citaId`, `estadoAnterior`, `estado`, `statusProveedor`). `id`/`wamid` desconocidos o payload sin datos → 204 sin cambios.
+- **`whatsapp.inbound_message.received`:** `whatsappInboundMessage { from, type, text.body }`. Si `type` es distinto de `text` o no hay texto se ignora. `from` se normaliza con `TelefonoPeru`; si es un celular peruano válido y el texto (trim + mayúsculas + sin diacríticos) es exactamente `BAJA`, `STOP` o `NO MAS`: marca `opt_out_mensajes_en` (si estaba null), cancela notificaciones `PENDIENTE` del cliente/teléfono y audita `whatsapp.opt_out`. Otros textos (p. ej. “Hola…”), tipos no texto, teléfonos inválidos o desconocidos se ignoran con **204**. Nunca se guarda el contenido del mensaje ni conversaciones.
+- **Infra:** verificar en Cloudflare/Traefik que `/api/publico/whatsapp/webhook` llegue a `bk-web` → `bk-api` sin bloqueo WAF ni challenge; no requiere CSRF ni sesión.
+
+### Probar localmente sin red (proveedor fake)
+
+- El perfil `test` (`src/test/resources/application-test.properties`) usa `app.whatsapp.proveedor=fake`, `WHATSAPP_ENABLED=true`, verificación activa y credenciales ficticias (`app.whatsapp.otp-pepper=test-pepper-ficticio-para-pruebas`, `app.whatsapp.webhook-secret=test-webhook-secret-ficticio`, etc.). La implementación `ProveedorWhatsAppFalso` y su configuración viven solo en `src/test/java/.../soporte/` (el jar de producción no las incluye).
+- `application-test.properties` limita el pool Hikari a 4 conexiones (`spring.datasource.hikari.maximum-pool-size=4`) porque la suite levanta varios contextos Spring contra el mismo MySQL local.
+- El scheduler está excluido en `test` (`@Profile("!test")`): las pruebas de despacho llaman `notificacionService.despacharPendientes()`, avanzan el reloj con `MutableClock` y capturan los envíos con `ProveedorWhatsAppFalso` (incluye `fallarProximo()`, `fallarSiempre(true)` y mensaje de error configurable).
+- Para probar el webhook localmente se firma el body con `FirmaWebhookYCloud.firmar(epochSegundos, bytesBody, webhookSecret)` y se envía el header `YCloud-Signature` resultante; `FirmaWebhookYCloudTest` cubre la verificación unitaria y `WhatsAppWebhookIntegracionTest` el flujo HTTP completo.
+
+### Pendientes de WhatsApp (fuera de este corte)
+
+- Plantillas/avisos de **reprogramación** y **cancelación** al cliente (`cita_reprogramada`/`cita_cancelada`): hoy solo se cancelan/reprograman recordatorios internos.
+- Verificación manual de teléfono por el dueño/admin (hoy solo por OTP desde el enlace público).
+- Visor de notificaciones en el panel (`GET /api/admin/notificaciones`, reenvío manual) y botón de prueba de plantillas.
+- Recuperación de notificaciones que queden en `ENVIANDO` si el proceso cae entre el claim y la actualización de resultado (hoy no hay job de rescate; el reintento es por webhook/observación).
+- Límites de uso en memoria de un solo nodo (mover a Redis/Bucket4j si hay varias instancias), Turnstile/captcha si apareciera abuso, y multi-WABA/credenciales por negocio para clientes futuros (hoy configuración por entorno para Brooklyn).
+- Plantillas `confirmacion_cita`/recordatorios requieren aprobación previa en Meta/YCloud; probar primero con el número del dueño.
+
 ## Pruebas
 
-`src/test/java/...` cubre **208 pruebas** (todas en verde); `.\mvnw.cmd test` → 208 tests / 0 failures; `.\mvnw.cmd clean package` OK.
+`src/test/java/...` cubre **283 pruebas** (todas en verde); `.\mvnw.cmd test` → 283 tests / 0 failures; `.\mvnw.cmd clean package` OK.
+
+- **Pruebas nuevas de WhatsApp Fases 1–2 (32):** `CodigoWhatsAppServiceTest` (8), `WhatsAppPropertiesTest` (5), `YCloudWhatsAppClientTest` (5, incluye OTP directo con body + botón Copy code y el flag `boton-url-habilitado` solo para Utility), `WhatsAppOtpIntegracionTest` (10), `WhatsAppOtpRateLimitIntegracionTest` (2), `WhatsAppDeshabilitadoIntegracionTest` (1), `WhatsAppVerificacionDeshabilitadaIntegracionTest` (1). Cubren OTP/hash/expiración/intentos/cooldown/límites, payload YCloud, reserva con/sin verificación, bloqueo de confirmación, fallo del proveedor, deshabilitado y aislamiento de DTOs.
+- **Pruebas nuevas de WhatsApp Fase 3 (40):** `FirmaWebhookYCloudTest` (5, unitarias de firma/tolerancia/múltiples `s`/formato), `NotificacionProgramacionIntegracionTest` (6, confirmación pública con recordatorios futuros, <24 h, <2 h, barbero, opt-out y citas manuales), `NotificacionCicloCitaIntegracionTest` (9, reprogramación panel/pública/same-time/pendiente, cancelación panel/pública, no-show, atender/finalizar, expiración), `NotificacionDespachoIntegracionTest` (6, orden/parámetros/botón, lotes >20, backoff 5/15 min y `FALLIDA`, error truncado, opt-out y revalidación de cita/inicio), `NotificacionDeshabilitadaIntegracionTest` (1), `WhatsAppWebhookIntegracionTest` (11, firma, 204/400/401/413, duplicados, estados/desorden, `failed`, wamid, inbound `BAJA`/`STOP`/`NO MÁS`, texto normal y ráfaga sin límite público), `WhatsAppWebhookDeshabilitadoIntegracionTest` (1, 404), `WhatsAppWebhookErrorPersistenciaIntegracionTest` (1, 503).
 
 - **Nuevas de estadísticas del negocio (3, 24/12/2026):** `EstadisticasIntegracionTest` (reloj fijo 24/12/2026 21:30 Lima) valida: agregación de citas y fidelidad en el rango con límites UTC/hora local (`23:30` del 21 cuenta en el 21; `00:15` del 22 en el 22; `23:45` del 20 y `00:00` del 23 excluidas), solo `COMPLETADA` suma ingresos con precio snapshot (ej. `22.00`), ticket promedio, rankings por servicio/barbero, estados (7 en orden), origen, demanda por día de semana y hora, clientes nuevos vs. recurrentes (primera completada histórica), top clientes, sellos otorgados/descontados/visitas/premios y exclusión de otro negocio; el otro dueño solo ve lo suyo. Valida rango por defecto (1.º del mes a hoy local aunque en UTC ya sea el día siguiente), rango invertido, fecha faltante, 366 días permitidos vs. 367 rechazados, un solo día, fecha mal formada y permisos (401 sin sesión, 403 barbero, 200 dueño). Cubre además el JSON de la respuesta y la ausencia de migración nueva.
 - **Cobertura V9:** `PantallaAdminIntegracionTest` valida `modoLigero` por defecto `false`, guardar `true`, conservarlo al omitirlo, volver a `false` y auditoría `pantalla.configurar`; `PantallaPublicaIntegracionTest` valida que el endpoint público exponga `modoLigero`. La verificación manual del modo ligero en la TV se hizo en el frontend (ver README del frontend).

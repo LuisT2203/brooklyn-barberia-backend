@@ -63,6 +63,14 @@ public class Cliente {
     @Column(name = "acepta_datos_en")
     private Instant aceptaDatosEn;
 
+    /** Momento en que el cliente verificó su teléfono con el código OTP de WhatsApp. */
+    @Column(name = "telefono_verificado_en")
+    private Instant telefonoVerificadoEn;
+
+    /** Momento en que el cliente pidió no recibir más mensajes por WhatsApp (opt-out). */
+    @Column(name = "opt_out_mensajes_en")
+    private Instant optOutMensajesEn;
+
     /** Token aleatorio del link personal de la tarjeta (32 bytes base64url sin padding = 43 chars). */
     @Column(name = "tarjeta_token", length = 43, unique = true, columnDefinition = "CHAR(43)")
     private String tarjetaToken;
@@ -175,6 +183,38 @@ public class Cliente {
 
     public void setAceptaDatosEn(Instant aceptaDatosEn) {
         this.aceptaDatosEn = aceptaDatosEn;
+    }
+
+    public Instant getTelefonoVerificadoEn() {
+        return telefonoVerificadoEn;
+    }
+
+    public boolean estaTelefonoVerificado() {
+        return telefonoVerificadoEn != null;
+    }
+
+    /** Registra la verificación solo si todavía no estaba verificada; conserva la fecha original. */
+    public void marcarTelefonoVerificado(Instant ahora) {
+        if (this.telefonoVerificadoEn == null) {
+            this.telefonoVerificadoEn = ahora;
+            this.actualizadoEn = ahora;
+        }
+    }
+
+    public Instant getOptOutMensajesEn() {
+        return optOutMensajesEn;
+    }
+
+    public boolean estaOptOutMensajes() {
+        return optOutMensajesEn != null;
+    }
+
+    /** Registra la baja de mensajes de WhatsApp una sola vez; conserva la fecha original. */
+    public void marcarOptOutMensajes(Instant ahora) {
+        if (this.optOutMensajesEn == null) {
+            this.optOutMensajesEn = ahora;
+            this.actualizadoEn = ahora;
+        }
     }
 
     public String getTarjetaToken() {

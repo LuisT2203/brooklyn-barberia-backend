@@ -142,7 +142,10 @@ class SellosCitaIntegracionTest extends FidelidadBaseIntegracionTest {
         MvcResult finalizada = postCon(sesionLeo, "/api/barbero/citas/" + citaId + "/finalizar", null);
         assertEquals(200, estado(finalizada), cuerpo(finalizada));
         assertEquals("COMPLETADA", texto(finalizada, "$.estado"));
-        assertFalse(cuerpo(finalizada).contains("telefono"), "la respuesta del barbero no lleva teléfono");
+        String cuerpoFinalizada = cuerpo(finalizada);
+        assertFalse(cuerpoFinalizada.contains("\"telefono\""), "la respuesta del barbero no lleva el teléfono del cliente");
+        assertFalse(cuerpoFinalizada.contains("\"telefono\":"));
+        assertFalse(cuerpoFinalizada.contains("987000002"));
 
         assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM evento_sello", Integer.class));
         assertEquals(usuarioLeo.getId(), jdbcTemplate.queryForObject("SELECT usuario_id FROM evento_sello", Long.class));

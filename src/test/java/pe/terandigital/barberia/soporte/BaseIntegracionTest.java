@@ -105,6 +105,9 @@ public abstract class BaseIntegracionTest {
     @Autowired
     protected LimiteUsoService limiteUsoService;
 
+    @Autowired(required = false)
+    protected ProveedorWhatsAppFalso whatsappFalso;
+
     @BeforeEach
     void verificarBaseYLimpiar() throws SQLException {
         try (Connection conexion = dataSource.getConnection()) {
@@ -117,6 +120,9 @@ public abstract class BaseIntegracionTest {
         limpiarDatosDePrueba();
         intentosLoginService.limpiarTodo();
         limiteUsoService.reiniciar();
+        if (whatsappFalso != null) {
+            whatsappFalso.limpiar();
+        }
     }
 
     @AfterEach
@@ -124,9 +130,15 @@ public abstract class BaseIntegracionTest {
         limpiarDatosDePrueba();
         intentosLoginService.limpiarTodo();
         limiteUsoService.reiniciar();
+        if (whatsappFalso != null) {
+            whatsappFalso.limpiar();
+        }
     }
 
     protected void limpiarDatosDePrueba() {
+        jdbcTemplate.update("DELETE FROM notificacion");
+        jdbcTemplate.update("DELETE FROM codigo_whatsapp");
+        jdbcTemplate.update("DELETE FROM evento_whatsapp");
         jdbcTemplate.update("DELETE FROM pantalla");
         jdbcTemplate.update("DELETE FROM auditoria");
         jdbcTemplate.update("DELETE FROM evento_sello");

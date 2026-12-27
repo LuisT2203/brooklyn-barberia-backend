@@ -30,6 +30,15 @@ public interface ClienteRepository extends JpaRepository<Cliente, Long> {
     Optional<Cliente> buscarPorTelefonoParaActualizar(
             @Param("negocioId") Long negocioId, @Param("telefonoE164") String telefonoE164);
 
+    /** Clientes de cualquier negocio con ese teléfono, bloqueados para opt-out del webhook. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select c from Cliente c
+            where c.telefonoE164 = :telefonoE164
+            order by c.id asc
+            """)
+    List<Cliente> buscarPorTelefonoParaOptOut(@Param("telefonoE164") String telefonoE164);
+
     boolean existsByNegocioIdAndTelefonoE164(Long negocioId, String telefonoE164);
 
     long countByNegocioId(Long negocioId);

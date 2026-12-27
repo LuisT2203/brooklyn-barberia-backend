@@ -15,10 +15,14 @@ import java.util.List;
 import java.util.Map;
 
 import jakarta.persistence.EntityManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import pe.terandigital.barberia.util.TiempoNegocio;
 import pe.terandigital.barberia.model.Barbero;
@@ -40,12 +44,14 @@ import pe.terandigital.barberia.model.Servicio;
 import pe.terandigital.barberia.repository.ServicioRepository;
 
 import pe.terandigital.barberia.config.LimitesPublicos;
+import pe.terandigital.barberia.config.WhatsAppProperties;
 import pe.terandigital.barberia.dto.CancelarPublicoRequest;
 import pe.terandigital.barberia.dto.CitaPublicaCreadaResponse;
 import pe.terandigital.barberia.dto.CitaPublicaDetalleResponse;
 import pe.terandigital.barberia.dto.CrearReservaPublicaRequest;
 import pe.terandigital.barberia.dto.DisponibilidadPublicaResponse;
 import pe.terandigital.barberia.dto.ReprogramarPublicoRequest;
+import pe.terandigital.barberia.dto.VerificarTelefonoRequest;
 import pe.terandigital.barberia.util.CalendarioIcs;
 /**
  * Reserva pública (CU-01) y gestión por token (CU-02):
@@ -80,6 +86,10 @@ public class ReservaPublicaService {
     public static final String MENSAJE_TOKEN_INVALIDO = "Enlace no válido";
     public static final String MENSAJE_CLIENTE_NO_HABILITADO =
             "No podemos tomar tu reserva en línea con este número. Escríbenos por WhatsApp para ayudarte.";
+    public static final String MENSAJE_VERIFICACION_NO_HABILITADA =
+            "La verificación de teléfono por WhatsApp no está habilitada.";
+
+    private static final Logger log = LoggerFactory.getLogger(ReservaPublicaService.class);
 
     private final NegocioRepository negocioRepository;
     private final ServicioRepository servicioRepository;
@@ -91,6 +101,9 @@ public class ReservaPublicaService {
     private final AuditoriaService auditoriaService;
     private final TarjetaCredencialService tarjetaCredencialService;
     private final LimitesPublicos limites;
+    private final WhatsAppProperties whatsappProperties;
+    private final CodigoWhatsAppService codigoWhatsAppService;
+    private final NotificacionService notificacionService;
     private final EntityManager entityManager;
     private final Clock reloj;
 
@@ -105,6 +118,9 @@ public class ReservaPublicaService {
             AuditoriaService auditoriaService,
             TarjetaCredencialService tarjetaCredencialService,
             LimitesPublicos limites,
+            WhatsAppProperties whatsappProperties,
+            CodigoWhatsAppService codigoWhatsAppService,
+            NotificacionService notificacionService,
             EntityManager entityManager,
             Clock reloj) {
         this.negocioRepository = negocioRepository;
@@ -117,6 +133,9 @@ public class ReservaPublicaService {
         this.auditoriaService = auditoriaService;
         this.tarjetaCredencialService = tarjetaCredencialService;
         this.limites = limites;
+        this.whatsappProperties = whatsappProperties;
+        this.codigoWhatsAppService = codigoWhatsAppService;
+        this.notificacionService = notificacionService;
         this.entityManager = entityManager;
         this.reloj = reloj;
     }
@@ -236,8 +255,20 @@ public class ReservaPublicaService {
         auditoriaService.registrar(
                 negocioId, null, "cita.crear_publica", "cita", guardada.getId(), datos);
 
+        boolean requiereVerificacion = whatsappProperties.verificacionActiva()
+                && cliente.getTelefonoVerificadoEn() == null
+                && !cliente.estaOptOutMensajes();
+        if (requiereVerificacion) {
+            CodigoWhatsAppService.CodigoEmitido emitido = codigoWhatsAppService.emitirCodigo(
+                    negocio, cliente, ahora, false);
+            programarEnvioCodigo(emitido, guardada.getId());
+        }
+
         return CitaPublicaCreadaResponse.desde(
-                guardada, zona, clienteReserva.creado() ? clienteReserva.tarjetaToken() : null);
+                guardada,
+                zona,
+                clienteReserva.creado() ? clienteReserva.tarjetaToken() : null,
+                requiereVerificacion);
     }
 
     // ------------------------------------------------------------------ Gestión por token
@@ -333,6 +364,7 @@ public class ReservaPublicaService {
         datos.put("retencionRenovada", renuevaRetencion);
         auditoriaService.registrar(
                 negocio.getId(), null, "cita.reprogramar_publica", "cita", guardada.getId(), datos);
+        notificacionService.reprogramarRecordatorios(guardada, ahora);
 
         return detallePublico(guardada, zona, ahora);
     }
@@ -381,6 +413,7 @@ public class ReservaPublicaService {
         datos.put("motivo", motivo);
         auditoriaService.registrar(
                 negocio.getId(), null, "cita.cancelar_publica", "cita", guardada.getId(), datos);
+        notificacionService.cancelarPendientesDeCita(guardada.getId(), ahora);
 
         return detallePublico(guardada, zona, ahora);
     }
@@ -397,7 +430,108 @@ public class ReservaPublicaService {
         return CalendarioIcs.generar(cita, zona(cita.getNegocio()), ahora(), enlace);
     }
 
+    // ------------------------------------------------------------------ Verificación de teléfono
+
+    /**
+     * Verifica el teléfono de la cita con el código OTP activo. Responde el detalle público con
+     * el estado de la cita; cualquier código inválido, vencido, consumido o agotado devuelve el
+     * mismo 400 genérico. Los intentos fallidos se conservan aunque la petición termine en 400.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = SolicitudInvalidaException.class)
+    public CitaPublicaDetalleResponse verificarTelefonoPublico(
+            String token, VerificarTelefonoRequest solicitud, String ip) {
+        limites.exigirVerificacionIp(ip);
+        Cita cita = cargarPorToken(token);
+        if (!whatsappProperties.verificacionActiva()) {
+            throw new ConflictoConCodigoException(
+                    "VERIFICACION_NO_HABILITADA", MENSAJE_VERIFICACION_NO_HABILITADA);
+        }
+        String codigo = normalizarCodigo(solicitud == null ? null : solicitud.codigo());
+        if (codigo == null) {
+            throw new SolicitudInvalidaException(CodigoWhatsAppService.MENSAJE_CODIGO_INVALIDO);
+        }
+        Long negocioId = cita.getNegocio().getId();
+        Cliente cliente = clienteRepository.buscarPorIdParaActualizar(cita.getCliente().getId(), negocioId)
+                .orElseThrow(() -> new RecursoNoEncontradoException(MENSAJE_TOKEN_INVALIDO));
+        entityManager.refresh(cliente);
+        limites.exigirVerificacionTelefono(cliente.getTelefonoE164());
+
+        Instant ahora = ahora();
+        CodigoWhatsAppService.ResultadoVerificacion resultado = codigoWhatsAppService.verificarCodigo(
+                negocioId, cliente, codigo, cita.getId(), ahora);
+        if (resultado != CodigoWhatsAppService.ResultadoVerificacion.OK) {
+            throw new SolicitudInvalidaException(CodigoWhatsAppService.MENSAJE_CODIGO_INVALIDO);
+        }
+        return detallePublico(cita, zona(cita.getNegocio()), ahora);
+    }
+
+    /**
+     * Reenvía un código OTP para una cita PENDIENTE con teléfono sin verificar. Respeta el
+     * cooldown de 60 s, el tope de emisiones por teléfono y los límites por IP/teléfono.
+     * Si el teléfono ya está verificado responde 200 idempotente sin crear ni enviar códigos.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CitaPublicaDetalleResponse reenviarCodigoPublico(String token, String ip) {
+        limites.exigirReenvioIp(ip);
+        Cita cita = cargarPorToken(token);
+        if (!whatsappProperties.verificacionActiva()) {
+            throw new ConflictoConCodigoException(
+                    "VERIFICACION_NO_HABILITADA", MENSAJE_VERIFICACION_NO_HABILITADA);
+        }
+        if (cita.getEstado() != EstadoCita.PENDIENTE) {
+            throw new ConflictoConCodigoException(
+                    "ESTADO_NO_PERMITIDO",
+                    "No se puede reenviar el código para una cita en estado " + cita.getEstado());
+        }
+        Long negocioId = cita.getNegocio().getId();
+        Cliente cliente = clienteRepository.buscarPorIdParaActualizar(cita.getCliente().getId(), negocioId)
+                .orElseThrow(() -> new RecursoNoEncontradoException(MENSAJE_TOKEN_INVALIDO));
+        entityManager.refresh(cliente);
+        if (cliente.estaOptOutMensajes()) {
+            throw new ConflictoConCodigoException(
+                    CodigoWhatsAppService.CODIGO_OPT_OUT, CodigoWhatsAppService.MENSAJE_OPT_OUT);
+        }
+        Instant ahora = ahora();
+        ZoneId zona = zona(cita.getNegocio());
+        if (cliente.getTelefonoVerificadoEn() != null) {
+            return detallePublico(cita, zona, ahora);
+        }
+        CodigoWhatsAppService.CodigoEmitido emitido = codigoWhatsAppService.emitirCodigo(
+                cita.getNegocio(), cliente, ahora, true);
+        programarEnvioCodigo(emitido, cita.getId());
+        return detallePublico(cita, zona, ahora);
+    }
+
     // ------------------------------------------------------------------ Internos
+
+    private static String normalizarCodigo(String entrada) {
+        if (entrada == null) {
+            return null;
+        }
+        String codigo = entrada.trim();
+        return codigo.matches("\\d{6}") ? codigo : null;
+    }
+
+    private void programarEnvioCodigo(CodigoWhatsAppService.CodigoEmitido emitido, Long citaId) {
+        Runnable envio = () -> {
+            try {
+                codigoWhatsAppService.enviarCodigo(emitido.id(), emitido.codigoPlano(), citaId);
+            } catch (RuntimeException ex) {
+                log.warn("No se pudo procesar el envío del código de verificación (codigoId={}): {}",
+                        emitido.id(), ex.getClass().getSimpleName());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    envio.run();
+                }
+            });
+        } else {
+            envio.run();
+        }
+    }
 
     /** Resultado del upsert de cliente: si se creó en esta solicitud, su token de tarjeta nuevo. */
     private record ClienteReserva(Cliente cliente, boolean creado, String tarjetaToken) {
@@ -467,7 +601,8 @@ public class ReservaPublicaService {
 
     private CitaPublicaDetalleResponse detallePublico(Cita cita, ZoneId zona, Instant ahora) {
         boolean dentroDeVentana = dentroDeVentana(cita, cita.getNegocio(), ahora);
-        return CitaPublicaDetalleResponse.desde(cita, zona, dentroDeVentana);
+        return CitaPublicaDetalleResponse.desde(
+                cita, zona, dentroDeVentana, whatsappProperties.verificacionActiva());
     }
 
     private void exigirEstadoReprogramable(EstadoCita estado) {
