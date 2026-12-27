@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
@@ -35,6 +36,7 @@ public class YCloudWhatsAppClient implements ProveedorWhatsApp {
     private final WhatsAppProperties propiedades;
     private final RestClient restClient;
 
+    @Autowired
     public YCloudWhatsAppClient(WhatsAppProperties propiedades) {
         this(propiedades, crearRestClient());
     }
