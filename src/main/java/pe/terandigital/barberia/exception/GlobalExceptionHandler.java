@@ -102,6 +102,13 @@ public class GlobalExceptionHandler {
                 .body(new ApiError(ex.getMessage()));
     }
 
+    /** Verificación humana Turnstile fallida en reserva pública: 400 con código para la UI. */
+    @ExceptionHandler(VerificacionHumanaException.class)
+    public ResponseEntity<ApiError> verificacionHumana(VerificacionHumanaException ex) {
+        return ResponseEntity.badRequest()
+                .body(new ApiError(ex.getMessage(), VerificacionHumanaException.CODIGO));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> datosInvalidos(MethodArgumentNotValidException ex) {
         Map<String, String> errores = new LinkedHashMap<>();

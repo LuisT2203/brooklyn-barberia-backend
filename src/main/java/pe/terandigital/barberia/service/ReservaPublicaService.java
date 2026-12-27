@@ -19,10 +19,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import pe.terandigital.barberia.util.TiempoNegocio;
 import pe.terandigital.barberia.model.Barbero;
@@ -37,6 +40,7 @@ import pe.terandigital.barberia.validation.TelefonoPeru;
 import pe.terandigital.barberia.exception.ConflictoConCodigoException;
 import pe.terandigital.barberia.exception.RecursoNoEncontradoException;
 import pe.terandigital.barberia.exception.SolicitudInvalidaException;
+import pe.terandigital.barberia.exception.VerificacionHumanaException;
 import pe.terandigital.barberia.model.Negocio;
 import pe.terandigital.barberia.exception.NegocioNoEncontradoException;
 import pe.terandigital.barberia.repository.NegocioRepository;
@@ -44,6 +48,7 @@ import pe.terandigital.barberia.model.Servicio;
 import pe.terandigital.barberia.repository.ServicioRepository;
 
 import pe.terandigital.barberia.config.LimitesPublicos;
+import pe.terandigital.barberia.config.TurnstileProperties;
 import pe.terandigital.barberia.config.WhatsAppProperties;
 import pe.terandigital.barberia.dto.CancelarPublicoRequest;
 import pe.terandigital.barberia.dto.CitaPublicaCreadaResponse;
@@ -52,6 +57,7 @@ import pe.terandigital.barberia.dto.CrearReservaPublicaRequest;
 import pe.terandigital.barberia.dto.DisponibilidadPublicaResponse;
 import pe.terandigital.barberia.dto.ReprogramarPublicoRequest;
 import pe.terandigital.barberia.dto.VerificarTelefonoRequest;
+import pe.terandigital.barberia.service.turnstile.VerificadorTurnstile;
 import pe.terandigital.barberia.util.CalendarioIcs;
 /**
  * Reserva pública (CU-01) y gestión por token (CU-02):
@@ -101,10 +107,13 @@ public class ReservaPublicaService {
     private final AuditoriaService auditoriaService;
     private final TarjetaCredencialService tarjetaCredencialService;
     private final LimitesPublicos limites;
+    private final TurnstileProperties turnstileProperties;
+    private final VerificadorTurnstile verificadorTurnstile;
     private final WhatsAppProperties whatsappProperties;
     private final CodigoWhatsAppService codigoWhatsAppService;
     private final NotificacionService notificacionService;
     private final EntityManager entityManager;
+    private final TransactionTemplate transactionTemplate;
     private final Clock reloj;
 
     public ReservaPublicaService(
@@ -118,10 +127,13 @@ public class ReservaPublicaService {
             AuditoriaService auditoriaService,
             TarjetaCredencialService tarjetaCredencialService,
             LimitesPublicos limites,
+            TurnstileProperties turnstileProperties,
+            VerificadorTurnstile verificadorTurnstile,
             WhatsAppProperties whatsappProperties,
             CodigoWhatsAppService codigoWhatsAppService,
             NotificacionService notificacionService,
             EntityManager entityManager,
+            PlatformTransactionManager transactionManager,
             Clock reloj) {
         this.negocioRepository = negocioRepository;
         this.servicioRepository = servicioRepository;
@@ -133,10 +145,15 @@ public class ReservaPublicaService {
         this.auditoriaService = auditoriaService;
         this.tarjetaCredencialService = tarjetaCredencialService;
         this.limites = limites;
+        this.turnstileProperties = turnstileProperties;
+        this.verificadorTurnstile = verificadorTurnstile;
         this.whatsappProperties = whatsappProperties;
         this.codigoWhatsAppService = codigoWhatsAppService;
         this.notificacionService = notificacionService;
         this.entityManager = entityManager;
+        TransactionTemplate plantilla = new TransactionTemplate(transactionManager);
+        plantilla.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.transactionTemplate = plantilla;
         this.reloj = reloj;
     }
 
@@ -166,7 +183,12 @@ public class ReservaPublicaService {
 
     // ------------------------------------------------------------------ Crear reserva
 
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    /**
+     * Alta de reserva pública. El límite de escritura por IP, las validaciones de entrada y
+     * Turnstile (HTTP externo) ocurren FUERA de la transacción; recién después se abre una
+     * transacción READ_COMMITTED explícita con {@link TransactionTemplate} para el cuerpo con
+     * acceso a base de datos, de modo que Cloudflare nunca retiene una conexión JDBC del pool.
+     */
     public CitaPublicaCreadaResponse crearReservaPublica(
             String slug, CrearReservaPublicaRequest solicitud, String ip) {
         limites.exigirEscritura(ip);
@@ -183,8 +205,13 @@ public class ReservaPublicaService {
             throw new SolicitudInvalidaException(
                     "El servicio, el barbero y la fecha y hora de inicio son obligatorios");
         }
+        if (turnstileProperties.activo()
+                && !verificadorTurnstile.verificar(solicitud.turnstileToken(), ip)) {
+            throw new VerificacionHumanaException();
+        }
         limites.exigirTelefono(telefono);
 
+        return transactionTemplate.execute(status -> {
         Negocio negocio = cargarNegocio(slug);
         exigirAgendaActiva(negocio);
         Long negocioId = negocio.getId();
@@ -269,6 +296,7 @@ public class ReservaPublicaService {
                 zona,
                 clienteReserva.creado() ? clienteReserva.tarjetaToken() : null,
                 requiereVerificacion);
+        });
     }
 
     // ------------------------------------------------------------------ Gestión por token
